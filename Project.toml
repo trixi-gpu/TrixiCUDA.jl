@@ -1,7 +1,7 @@
 name = "TrixiCUDA"
 uuid = "5056661c-942a-472c-b3bc-01507f717a60"
 authors = ["Huiyu Xie"]
-version = "1.0.0-DEV"
+version = "0.1.0"
 
 [deps]
 CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"

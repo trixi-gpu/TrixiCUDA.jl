@@ -9,10 +9,6 @@ include("dg_2d_kernel.jl")
 # Note that `volume_integral::VolumeIntegralPureLGLFiniteVolume` is currently experimental
 # in Trixi.jl and it is not implemented here.
 
-# The maximum number of threads per block is the dominant factor when choosing the optimization 
-# method. But note that there are other factors such as max register number per block and we will
-# enhance the checking mechanism in the future.
-
 # Compute the DG volume term on the GPU for 2D problems using the classical 
 # weak form volume operator.
 function calc_volume_integral!(du, u, mesh::TreeMesh{2}, nonconservative_terms, equations,

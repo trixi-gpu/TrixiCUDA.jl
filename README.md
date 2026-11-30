@@ -27,30 +27,40 @@ General docs: https://trixi-gpu.github.io
 
 [Archived Update](https://trixi-gpu.github.io/update/)
 
-
 # Package Installation
-The package is now in pre-release status and will be registered once the initial release version is published. We want to make sure most key features are ready and optimizations are done before we roll out the first release.
+
+TrixiCUDA.jl requires Julia 1.10 or later and an NVIDIA GPU. The package is not yet registered and can be installed directly from this repository.
 
 ## Users
-Users who are interested now can install the package by running the following command in the Julia REPL: 
+
+Install TrixiCUDA.jl together with [Trixi.jl](https://github.com/trixi-framework/Trixi.jl) and an ODE solver from [OrdinaryDiffEq.jl](https://github.com/SciML/OrdinaryDiffEq.jl):
+
 ```julia
-julia> using Pkg; Pkg.add(url="https://github.com/trixi-gpu/TrixiCUDA.jl.git")
+julia> using Pkg
+
+julia> Pkg.add(url = "https://github.com/trixi-gpu/TrixiCUDA.jl.git")
+
+julia> Pkg.add(["Trixi", "OrdinaryDiffEqLowStorageRK"])
 ```
-Then the package can be used with the following simple command:
+
+Ready-to-run simulations are provided in the [examples](examples) directory, for example:
+
 ```julia
-julia> using TrixiCUDA
-```
-This package serves as a support package, so it is recommended to these packages together:
-```julia
-julia> using Trixi, TrixiCUDA, OrdinaryDiffEq
+julia> using Trixi, TrixiCUDA
+
+julia> trixi_include(joinpath(pkgdir(TrixiCUDA), "examples", "advection_basic_1d.jl"))
 ```
 
 ## Developers
-Developers can start their development by first forking and cloning the repository to their terminal. 
 
-Then enter the Julia REPL in the package directory, activate and instantiate the environment by running the following command:
+Fork and clone the repository, then instantiate the environment from its root directory. Running the tests requires a CUDA-capable GPU.
+
 ```julia
-julia> using Pkg; Pkg.activate("."); Pkg.instantiate()
+julia> using Pkg
+
+julia> Pkg.activate("."); Pkg.instantiate()
+
+julia> Pkg.test()
 ```
 
 # Supported Mesh and Solver Types

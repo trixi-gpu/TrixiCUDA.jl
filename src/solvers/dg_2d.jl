@@ -23,8 +23,15 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{2}, nonconservative_terms, 
         # Go with the optimized version (frequent use)
         threads = (size(du, 1), size(du, 2)^2, 1)
         blocks = (1, 1, size(du, 4))
-        @cuda(threads=threads, blocks=blocks, shmem=shmem_per_block,
-              flux_weak_form_kernel!(du, u, derivative_hat, equations, flux))
+        flux_weak_form_kernel = @cuda launch=false flux_weak_form_kernel!(du, u, derivative_hat,
+                                                                          equations, flux)
+        if CUDA.maxthreads(flux_weak_form_kernel) < thread_per_block
+            flux_weak_form_kernel = @cuda(launch=false, maxthreads=thread_per_block,
+                                          flux_weak_form_kernel!(du, u, derivative_hat, equations,
+                                                                 flux))
+        end
+        flux_weak_form_kernel(du, u, derivative_hat, equations, flux;
+                              threads = threads, blocks = blocks, shmem = shmem_per_block)
     else
         # How to optimize when size is large (less common use)?
         flux_arr1 = similar(u)
@@ -59,8 +66,19 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{2}, nonconservative_terms::
         # Go with the optimized version (frequent use)
         threads = (1, size(du, 2)^2, 1)
         blocks = (1, 1, size(du, 4))
-        @cuda(threads=threads, blocks=blocks, shmem=shmem_per_block,
-              volume_flux_integral_kernel!(du, u, derivative_split, equations, volume_flux))
+        volume_flux_integral_kernel = @cuda launch=false volume_flux_integral_kernel!(du, u,
+                                                                                      derivative_split,
+                                                                                      equations,
+                                                                                      volume_flux)
+        if CUDA.maxthreads(volume_flux_integral_kernel) < thread_per_block
+            volume_flux_integral_kernel = @cuda(launch=false, maxthreads=thread_per_block,
+                                                volume_flux_integral_kernel!(du, u,
+                                                                             derivative_split,
+                                                                             equations,
+                                                                             volume_flux))
+        end
+        volume_flux_integral_kernel(du, u, derivative_split, equations, volume_flux;
+                                    threads = threads, blocks = blocks, shmem = shmem_per_block)
     else
         # How to optimize when size is large (less common use)?
         volume_flux_arr1 = CuArray{RealT}(undef, size(u, 1), size(u, 2), size(u, 2), size(u, 2),
@@ -99,9 +117,22 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{2}, nonconservative_terms::
         # Go with the optimized version (frequent use)
         threads = (1, size(du, 2)^2, 1)
         blocks = (1, 1, size(du, 4))
-        @cuda(threads=threads, blocks=blocks, shmem=shmem_per_block,
-              volume_flux_integral_kernel!(du, u, derivative_split, equations, symmetric_flux,
-                                           nonconservative_flux))
+        volume_flux_integral_kernel = @cuda launch=false volume_flux_integral_kernel!(du, u,
+                                                                                      derivative_split,
+                                                                                      equations,
+                                                                                      symmetric_flux,
+                                                                                      nonconservative_flux)
+        if CUDA.maxthreads(volume_flux_integral_kernel) < thread_per_block
+            volume_flux_integral_kernel = @cuda(launch=false, maxthreads=thread_per_block,
+                                                volume_flux_integral_kernel!(du, u,
+                                                                             derivative_split,
+                                                                             equations,
+                                                                             symmetric_flux,
+                                                                             nonconservative_flux))
+        end
+        volume_flux_integral_kernel(du, u, derivative_split, equations, symmetric_flux,
+                                    nonconservative_flux;
+                                    threads = threads, blocks = blocks, shmem = shmem_per_block)
     else
         # How to optimize when size is large (less common use)?
         symmetric_flux_arr1 = CuArray{RealT}(undef, size(u, 1), size(u, 2), size(u, 2), size(u, 2),
@@ -163,10 +194,28 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{2}, nonconservative_terms::
         # Go with the optimized version (frequent use)
         threads = (1, size(u, 2)^2, 1)
         blocks = (1, 1, size(u, 4))
-        @cuda(threads=threads, blocks=blocks, shmem=shmem_per_block,
-              volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split,
-                                                inverse_weights, equations, volume_flux_dg,
-                                                volume_flux_fv))
+        volume_flux_integral_dgfv_kernel = @cuda launch=false volume_flux_integral_dgfv_kernel!(du,
+                                                                                                u,
+                                                                                                alpha,
+                                                                                                atol,
+                                                                                                derivative_split,
+                                                                                                inverse_weights,
+                                                                                                equations,
+                                                                                                volume_flux_dg,
+                                                                                                volume_flux_fv)
+        if CUDA.maxthreads(volume_flux_integral_dgfv_kernel) < thread_per_block
+            volume_flux_integral_dgfv_kernel = @cuda(launch=false, maxthreads=thread_per_block,
+                                                     volume_flux_integral_dgfv_kernel!(du, u, alpha,
+                                                                                       atol,
+                                                                                       derivative_split,
+                                                                                       inverse_weights,
+                                                                                       equations,
+                                                                                       volume_flux_dg,
+                                                                                       volume_flux_fv))
+        end
+        volume_flux_integral_dgfv_kernel(du, u, alpha, atol, derivative_split, inverse_weights,
+                                         equations, volume_flux_dg, volume_flux_fv;
+                                         threads = threads, blocks = blocks, shmem = shmem_per_block)
     else
         # TODO: Remove `fstar` from cache initialization
         fstar1_L = cache.fstar1_L
@@ -232,10 +281,33 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{2}, nonconservative_terms::
         # Go with the optimized version (frequent use)
         threads = (1, size(u, 2)^2, 1)
         blocks = (1, 1, size(u, 4))
-        @cuda(threads=threads, blocks=blocks, shmem=shmem_per_block,
-              volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split,
-                                                inverse_weights, equations, volume_flux_dg,
-                                                noncons_flux_dg, volume_flux_fv, noncons_flux_fv))
+        volume_flux_integral_dgfv_kernel = @cuda launch=false volume_flux_integral_dgfv_kernel!(du,
+                                                                                                u,
+                                                                                                alpha,
+                                                                                                atol,
+                                                                                                derivative_split,
+                                                                                                inverse_weights,
+                                                                                                equations,
+                                                                                                volume_flux_dg,
+                                                                                                noncons_flux_dg,
+                                                                                                volume_flux_fv,
+                                                                                                noncons_flux_fv)
+        if CUDA.maxthreads(volume_flux_integral_dgfv_kernel) < thread_per_block
+            volume_flux_integral_dgfv_kernel = @cuda(launch=false, maxthreads=thread_per_block,
+                                                     volume_flux_integral_dgfv_kernel!(du, u, alpha,
+                                                                                       atol,
+                                                                                       derivative_split,
+                                                                                       inverse_weights,
+                                                                                       equations,
+                                                                                       volume_flux_dg,
+                                                                                       noncons_flux_dg,
+                                                                                       volume_flux_fv,
+                                                                                       noncons_flux_fv))
+        end
+        volume_flux_integral_dgfv_kernel(du, u, alpha, atol, derivative_split, inverse_weights,
+                                         equations, volume_flux_dg, noncons_flux_dg, volume_flux_fv,
+                                         noncons_flux_fv;
+                                         threads = threads, blocks = blocks, shmem = shmem_per_block)
     else
         # TODO: Remove `fstar` from cache initialization
         fstar1_L = cache.fstar1_L

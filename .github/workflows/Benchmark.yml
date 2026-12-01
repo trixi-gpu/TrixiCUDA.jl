@@ -160,7 +160,7 @@ jobs:
         with:
           ref: ${{ github.ref }}
       - name: Download the sweep results
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: gpu-rhs-sweep-results-${{ needs.sweep.outputs.head }}
           path: sweep-results

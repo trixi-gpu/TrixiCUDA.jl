@@ -23,7 +23,7 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms, 
         # Go with the optimized version (frequent use)
         threads = (size(du, 1), size(du, 2), 1)
         blocks = (1, 1, size(du, 3))
-        @cuda(threads=threads, blocks=blocks, shmem=shmem_per_block, maxthreads=thread_per_block,
+        @cuda(threads=threads, blocks=blocks, shmem=shmem_per_block,
               flux_weak_form_kernel!(du, u, derivative_hat, equations, flux))
     else
         # How to optimize when size is large (less common use)?
@@ -56,7 +56,7 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms::
         # Go with the optimized version (frequent use)
         threads = (1, size(du, 2), 1)
         blocks = (1, 1, size(du, 3))
-        @cuda(threads=threads, blocks=blocks, shmem=shmem_per_block, maxthreads=thread_per_block,
+        @cuda(threads=threads, blocks=blocks, shmem=shmem_per_block,
               volume_flux_integral_kernel!(du, u, derivative_split, equations, volume_flux))
     else
         # How to optimize when size is large (less common use)?
@@ -92,7 +92,7 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms::
         # Go with the optimized version (frequent use)
         threads = (1, size(du, 2), 1)
         blocks = (1, 1, size(du, 3))
-        @cuda(threads=threads, blocks=blocks, shmem=shmem_per_block, maxthreads=thread_per_block,
+        @cuda(threads=threads, blocks=blocks, shmem=shmem_per_block,
               volume_flux_integral_kernel!(du, u, derivative_split, equations, symmetric_flux,
                                            nonconservative_flux))
     else
@@ -144,7 +144,7 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms::
         # Go with the optimized version (frequent use)
         threads = (1, size(du, 2), 1)
         blocks = (1, 1, size(du, 3))
-        @cuda(threads=threads, blocks=blocks, shmem=shmem_per_block, maxthreads=thread_per_block,
+        @cuda(threads=threads, blocks=blocks, shmem=shmem_per_block,
               volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split,
                                                 inverse_weights, equations, volume_flux_dg,
                                                 volume_flux_fv))
@@ -201,7 +201,7 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms::
         # Go with the optimized version (frequent use)
         threads = (1, size(du, 2), 1)
         blocks = (1, 1, size(du, 3))
-        @cuda(threads=threads, blocks=blocks, shmem=shmem_per_block, maxthreads=thread_per_block,
+        @cuda(threads=threads, blocks=blocks, shmem=shmem_per_block,
               volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split,
                                                 inverse_weights, equations, volume_flux_dg,
                                                 noncons_flux_dg, volume_flux_fv, noncons_flux_fv))

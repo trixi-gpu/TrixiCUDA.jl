@@ -19,7 +19,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
       - name: Check spelling
-        uses: crate-ci/typos@v1.52.0
+        uses: crate-ci/typos@v1.52.2
         with:
           config: .typos.toml
       - name: Check formatting

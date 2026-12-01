@@ -80,7 +80,7 @@ jobs:
             }
       - name: Download the latest sweep results
         if: steps.sweep.outputs.name
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           name: ${{ steps.sweep.outputs.name }}
           run-id: ${{ steps.sweep.outputs.run-id }}

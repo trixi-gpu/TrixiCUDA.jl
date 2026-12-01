@@ -4,11 +4,8 @@ const LEVEL_SWEEP = (polydeg = 3, levels = Dict(1 => 1:15, 2 => 1:7, 3 => 1:5))
 const DEGREE_SWEEP = (polydegs = 1:7, level = Dict(1 => 12, 2 => 6, 3 => 4))
 
 # Cases that cannot run the full grid yet; remove each entry once its issue is fixed.
-const SWEEP_EXCEPTIONS = Dict("advection_mortar_3d" => (; levels = 1:4),           # #262
-                              "mhd_alfven_wave_3d" => (; polydegs = 1:6),          # #265
-                              "mhd_alfven_wave_mortar_3d" => (; polydegs = 1:6),   # #265
-                              "mhd_ec_3d" => (; polydegs = 1:6),                   # #265
-                              "mhd_ec_shockcapturing_3d" => (; polydegs = 1:6))    # #266
+const SWEEP_EXCEPTIONS = Dict("advection_mortar_3d" => (; levels = 1:4),         # #262
+                              "mhd_ec_shockcapturing_3d" => (; polydegs = 1:6))  # #266
 
 case_ndims(name) = parse(Int, match(r"_(\d)d$", name)[1])
 

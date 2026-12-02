@@ -25,33 +25,22 @@ function DGSEMGPU(basis::LobattoLegendreBasisGPU,
     return DGSEM{typeof(basis), typeof(mortar), typeof(surface_integral),
                  typeof(volume_integral)}(basis, mortar, surface_integral, volume_integral)
 end
-
-"""
-    DGSEMGPU(; RealT = Float64,
-               polydeg::Integer,
-               surface_flux = flux_central,
-               surface_integral = SurfaceIntegralWeakForm(surface_flux),
-               volume_integral = VolumeIntegralWeakForm()) 
-
-Create a discontinuous Galerkin spectral element method (DGSEM) optimized for GPU computations, 
-using a Lobatto-Legendre basis that is partially implemented on the GPU (`LobattoLegendreBasisGPU`).
-
-!!! warning "Experimental implementation"
-    This is an experimental implementation and may change or be removed in future releases due to 
-    ongoing performance optimizations.
-"""
 function DGSEMGPU(; RealT = Float64,
                   polydeg::Integer,
+                  basis_type = LobattoLegendreBasisGPU,
                   surface_flux = flux_central,
                   surface_integral = SurfaceIntegralWeakForm(surface_flux),
                   volume_integral = VolumeIntegralWeakForm())
-    basis = LobattoLegendreBasisGPU(RealT, polydeg)
+    basis = basis_type(RealT, polydeg)
+    if !(basis isa LobattoLegendreBasisGPU)
+        throw(ArgumentError("DGSEMGPU requires basis_type to return a LobattoLegendreBasisGPU"))
+    end
     # Preserve the GPU basis and mortar types in the DG solver.
     return DGSEMGPU(basis, surface_integral, volume_integral)
 end
 
-# Same as `integrate` in Trixi.jl but with GPU signature
-# Is there any better way to do this?
+# Same as `integrate` in Trixi.jl but with GPU signature. Is there 
+# any better way to do this?
 function integrate(f, u, basis::LobattoLegendreBasisGPU)
     (; weights) = basis
 

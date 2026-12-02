@@ -1,4 +1,5 @@
 include("configurators.jl")
+include("ptx_wrapper.jl")
 include("timer.jl")
 
 # Initialize the device properties
@@ -39,7 +40,7 @@ end
 # avoid using `solver::DG` as it is not stable on GPU.
 # Note that it also serves a way to allocate array per thread in GPU kernels.
 @inline function get_node_coords(x, equations, indices...)
-    return SVector(ntuple(@inline(idx->x[idx, indices...]), Val(ndims(equations))))
+    return SVector(ntuple(@inline(idx -> ldg_nc(x, idx, indices...)), Val(ndims(equations))))
 end
 
 # Similar to `get_surface_node_vars(u, equations, solver::DG, indices...)` in Trixi.jl,
@@ -55,15 +56,6 @@ end
 # To be used outside GPU kernels, accepts both GPU and CPU arrays
 @inline function get_node_vars_view(u::Union{CuArray, Array}, equations, solver::DGSEM, indices...)
     return @view u[:, indices...]
-end
-
-# Helper function for checking `cache.mortars`
-@inline function check_cache_mortars(cache)
-    if iszero(length(cache.mortars.orientations))
-        return False()
-    else
-        return True()
-    end
 end
 
 # Callable function to replace the `boundary_condition_periodic` from Trixi.jl

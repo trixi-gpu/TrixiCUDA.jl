@@ -1,64 +1,67 @@
 # TrixiCUDA.jl
 
-[![Style](https://github.com/trixi-gpu/TrixiCUDA.jl/actions/workflows/Style.yml/badge.svg?branch=main)](https://github.com/trixi-gpu/TrixiCUDA.jl/actions/workflows/Style.yml)
+[![Buildkite](https://badge.buildkite.com/3c4c88284c3962a32ed073e1f3a90f5fdc32e6df34cf68d527.svg?branch=main)](https://buildkite.com/julialang/trixicuda-dot-jl)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
 [![dev docs](https://img.shields.io/badge/docs-dev-orange.svg)](https://trixi-gpu.github.io/TrixiCUDA.jl/dev)
 [![Julia 1.10+](https://img.shields.io/badge/julia-1.10%2B-9558B2?logo=julia&logoColor=white)](https://github.com/trixi-gpu/TrixiCUDA.jl/blob/main/Project.toml)
 [![CUDA accelerated](https://img.shields.io/badge/CUDA-accelerated-76B900?logo=nvidia&logoColor=white)](https://github.com/JuliaGPU/CUDA.jl)
 
-TrixiCUDA.jl offers CUDA acceleration for solving hyperbolic PDEs.
+High-order DG solvers for hyperbolic PDEs with native CUDA.jl kernels.
 
 Package docs: https://trixi-gpu.github.io/TrixiCUDA.jl/dev (in development) \
 General docs: https://trixi-gpu.github.io
 
-> [!WARNING]
-> The package may not always be updated with the latest updates in Trixi.jl. Forcing an update of Trixi.jl as a dependency for TrixiCUDA.jl beyond the version bounds specified in Project.toml may cause unexpected errors.
+> [!IMPORTANT]
+> TrixiCUDA.jl is actively maintained to stay close to the latest releases of Trixi.jl and CUDA.jl. Automated monitoring and AI-assisted maintenance help detect upstream compatibility issues and address them promptly, including breaking changes and compatibility issues introduced by major (`X.0.0`), minor (`X.Y.0`), or patch (`X.Y.Z`) updates. See [Project.toml](Project.toml) for the currently supported dependency versions.
+>
+> We are also tracking safeguards for AI-assisted changes in [#236](https://github.com/trixi-gpu/TrixiCUDA.jl/issues/236) and will keep regular local code backups as a recovery option.
 
-*Update on Jun 6, 2025*:
-- The scalar indexing issue on GPU arrays has been fixed for most common examples, but for more complicated cases you can run them error‐free by doing `using CUDA; CUDA.allowscalar(true)`, and a permanent fix will be available soon.
+*Update on Nov 1, 2026*:
+- Corrected the state order in 2D/3D nonconservative mortar fluxes to match Trixi.jl v0.17.19, fixing the resulting CPU/GPU discrepancies in MHD mortar tests (see [TrixiCUDA.jl PR #235](https://github.com/trixi-gpu/TrixiCUDA.jl/pull/235)).
 
-*Update on Mar 19, 2025*:
-- The issue between the latest version of CUDA.jl and Trixi.jl has been resolved. The package is now compatible with CUDA.jl v5.7.0 and Trixi.jl v0.10 (see [TrixiCUDA.jl PR #141](https://github.com/trixi-gpu/TrixiCUDA.jl/pull/141)).
+*Update on Oct 29, 2026*:
+- Loading TrixiCUDA.jl now preserves Trixi.jl's default preferences and any user settings, without overwriting them or printing restart messages (see [TrixiCUDA.jl PR #230](https://github.com/trixi-gpu/TrixiCUDA.jl/pull/230)).
 
-*Update on Jan 28, 2025*:
-- It is recommended to update your Julia version to 1.10.8 (the latest LTS release) to avoid the issue of circular dependencies during package precompilation, which is present in Julia 1.10.7 (see [issue](https://discourse.julialang.org/t/circular-dependency-warning/123388)).
+*Update on Oct 28, 2026*:
+- Restored 1D/2D shallow-water test coverage using TrixiShallowWater.jl, with CPU/GPU comparisons and scalar indexing disabled. Test dependencies now live in a separate test environment (see [TrixiCUDA.jl PR #226](https://github.com/trixi-gpu/TrixiCUDA.jl/pull/226)).
 
 [Archived Update](https://trixi-gpu.github.io/update/)
 
-
 # Package Installation
-The package is now in pre-release status and will be registered once the initial release version is published. We want to make sure most key features are ready and optimizations are done before we roll out the first release.
+
+TrixiCUDA.jl requires Julia 1.10 or later and an NVIDIA GPU. The package is not yet registered and can be installed directly from this repository.
 
 ## Users
-Users who are interested now can install the package by running the following command in the Julia REPL: 
+
+Install TrixiCUDA.jl together with [Trixi.jl](https://github.com/trixi-framework/Trixi.jl) and an ODE solver from [OrdinaryDiffEq.jl](https://github.com/SciML/OrdinaryDiffEq.jl):
+
 ```julia
-julia> using Pkg; Pkg.add(url="https://github.com/trixi-gpu/TrixiCUDA.jl.git")
+julia> using Pkg
+
+julia> Pkg.add(url = "https://github.com/trixi-gpu/TrixiCUDA.jl.git")
+
+julia> Pkg.add(["Trixi", "OrdinaryDiffEqLowStorageRK"])
 ```
-Then the package can be used with the following simple command:
+
+Ready-to-run simulations are provided in the [examples](examples) directory, for example:
+
 ```julia
-julia> using TrixiCUDA
-```
-This package serves as a support package, so it is recommended to these packages together:
-```julia
-julia> using Trixi, TrixiCUDA, OrdinaryDiffEq
+julia> using Trixi, TrixiCUDA
+
+julia> trixi_include(joinpath(pkgdir(TrixiCUDA), "examples", "advection_basic_1d.jl"))
 ```
 
 ## Developers
-Developers can start their development by first forking and cloning the repository to their terminal. 
 
-Then enter the Julia REPL in the package directory, activate and instantiate the environment by running the following command:
+Fork and clone the repository, then instantiate the environment from its root directory. Running the tests requires a CUDA-capable GPU.
+
 ```julia
-julia> using Pkg; Pkg.activate("."); Pkg.instantiate()
+julia> using Pkg
+
+julia> Pkg.activate("."); Pkg.instantiate()
+
+julia> Pkg.test()
 ```
-Please note that after package precompilation, the terminal will generate some output like:
-```
-(TrixiCUDA) pkg> precompile
-Precompiling project...
-        Info Given TrixiCUDA was explicitly requested, output will be shown live
-[ Info: Please restart Julia and reload Trixi.jl for the `log` computation change to take effect
-[ Info: Please restart Julia and reload Trixi.jl for the `sqrt` computation change to take effect
-```
-This is normal, and you can safely ignore it (i.e., there is no need to restart Julia and reload Trixi.jl). This occurs because custom `log` and `sqrt` functions from Trixi.jl are currently not supported on GPUs, so we are using the `log` and `sqrt` functions from Julia Base (i.e., Base.jl).
 
 # Supported Mesh and Solver Types
 Our current focus is on the semidiscretization of PDEs. The table below shows the status of this work across different mesh types and solvers. Looking ahead, we plan to extend parallelization to include mesh initialization and callbacks on the GPU. 
@@ -79,7 +82,7 @@ Let's take a look at a simple example to see how to use TrixiCUDA.jl to run the 
 ```julia
 # Take 1D linear advection equation as an example
 using Trixi, TrixiCUDA
-using OrdinaryDiffEqSSPRK, OrdinaryDiffEqLowStorageRK
+using OrdinaryDiffEqLowStorageRK
 
 ###############################################################################
 # semidiscretization of the linear advection equation
@@ -97,7 +100,7 @@ mesh = TreeMesh(coordinates_min, coordinates_max,
                 periodicity = true)
 
 semi = SemidiscretizationHyperbolicGPU(mesh, equations, initial_condition_convergence_test,
-                                    solver)
+                                       solver, boundary_conditions = boundary_condition_periodic)
 
 ###############################################################################
 # ODE solvers, callbacks etc.
@@ -126,12 +129,31 @@ sol = solve(ode, CarpenterKennedy2N54(williamson_condition = false);
 Please also try the examples in the tests directory, as they are always the most up-to-date.
 
 # Benchmarks
-Please check out [benchmark.ipynb](https://github.com/trixi-gpu/TrixiCUDA.jl/blob/main/benchmark/benchmark.ipynb) in the [benchmark](https://github.com/trixi-gpu/TrixiCUDA.jl/tree/main/benchmark) directory to run the existing benchmark examples or your own. At present, our focus is on optimizing and benchmarking the semidiscretization process, so the benchmarks mainly measure the performance of `rhs!` functions on CPU and GPU.
+We benchmark `rhs_hyperbolic!`, which evaluates the time derivative of the spatially discretized solution, to guide the optimization of the GPU semidiscretization and to track its performance over time. The benchmark cases cover every right-hand-side code path in 1D, 2D, and 3D; the [Performance Benchmarks](https://trixi-gpu.github.io/TrixiCUDA.jl/dev/#Performance-Benchmarks) page lists each case and the code paths it exercises.
 
-See the most recent benchmark results for the semidiscretization process [here](https://trixi-gpu.github.io/benchmark/).
+## Running Benchmarks in CI
+Benchmarks run on a self-hosted GPU only when the title of a pushed commit asks for them, on the default branch or on a branch of an open, non-draft pull request in this repository. Runs are queued, so each has exclusive access to the GPU.
 
-The benchmark results presented at JuliaCon 2025 can be reproduced [here](https://github.com/trixi-gpu/juliacon-2025-semidiscretization-benchmark).
+| Marker | What is measured | Where the results appear |
+|:--|:--|:--|
+| `[benchmark mini]` | Each case at its default polynomial degree and mesh | A PR comment linking the full report in the job summary |
+| `[benchmark sweep]` | Each case across refinement levels at a fixed degree and across polynomial degrees on a fixed mesh | A report linked from a PR comment in the job summary; some extra heatmaps in docs|
 
+The markers are independent, and a title may contain both. A squash merge whose title contains a marker runs that benchmark on the default branch, comparing the merged commit with its parent: `[benchmark mini]` writes its report to the run's job summary, and `[benchmark sweep]` updates the heatmaps on the [Sweep Benchmarks](https://trixi-gpu.github.io/TrixiCUDA.jl/dev/sweeps/) page of the development docs.
+
+## Methodology
+Each run compares two commits on the same GPU:
+- **Target:** the pushed commit whose title requests the benchmark.
+- **Baseline:** the merge base with the PR's base branch, or on the default branch, the parent of the pushed commit.
+
+Both commits are measured with the target's benchmark harness, each with its own source code and resolved dependencies, in alternating Julia processes (baseline, target, baseline, …), three per commit for mini and five for the sweep. The speedup is the median ratio of the baseline and target process medians, with a 95% two-level bootstrap interval. A result is reported as faster or slower only when its whole interval lies outside a ±3% noise band, calibrated with runs that compare identical code; otherwise it is reported as no change or inconclusive.
+
+Benchmarks are informational: they never fail a check, and no regression threshold is enforced. Each run keeps its full report, raw timing samples, and resolved Julia environments as workflow artifacts for 90 days.
+
+## Reference Benchmarks (2025)
+For a comprehensive CPU/GPU comparison of semidiscretization performance, see the [2025 benchmark report](https://trixi-gpu.github.io/benchmark/). These results reflect the package versions and test environment used at the time; ongoing performance changes are tracked by the CI benchmarks above.
+
+The benchmarks presented at JuliaCon 2025 can be reproduced with the [benchmark repository](https://github.com/trixi-gpu/juliacon-2025-semidiscretization-benchmark).
 
 # Join Our Slack Group
 

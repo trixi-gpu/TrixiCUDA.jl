@@ -1,17 +1,13 @@
 using Trixi, TrixiCUDA
-using OrdinaryDiffEqSSPRK, OrdinaryDiffEqLowStorageRK
+using OrdinaryDiffEqLowStorageRK
 
 # The example is taken from the Trixi.jl
 
 ###############################################################################
 # semidiscretization of the compressible Euler multicomponent equations
 
-# More than two components are not supported, this is a bug
-# equations = CompressibleEulerMulticomponentEquations1D(gammas = (1.4, 1.4, 1.4),
-#                                                        gas_constants = (0.4, 0.4, 0.4))
-
-equations = CompressibleEulerMulticomponentEquations1D(gammas = (1.4, 1.4),
-                                                       gas_constants = (0.4, 0.4))
+equations = CompressibleEulerMulticomponentEquations1D(gammas = (1.4, 1.4, 1.4),
+                                                       gas_constants = (0.4, 0.4, 0.4))
 
 initial_condition = initial_condition_weak_blast_wave
 
@@ -25,7 +21,8 @@ mesh = TreeMesh(coordinates_min, coordinates_max,
                 initial_refinement_level = 5,
                 periodicity = true)
 
-semi = SemidiscretizationHyperbolicGPU(mesh, equations, initial_condition, solver)
+semi = SemidiscretizationHyperbolicGPU(mesh, equations, initial_condition, solver,
+                                       boundary_conditions = boundary_condition_periodic)
 
 ###############################################################################
 # ODE solvers, callbacks etc.

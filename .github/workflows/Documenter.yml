@@ -4,7 +4,9 @@ on:
   push:
     branches:
       - main
-    tags: "*"
+    tags:
+      - "*"
+  pull_request:
   workflow_dispatch:
 
 concurrency:
@@ -13,30 +15,80 @@ concurrency:
 
 jobs:
   build:
-    name: Build & Deploy Docs
+    name: Build and deploy docs
+    runs-on: ubuntu-latest
     permissions:
       actions: write
       contents: write
       pull-requests: read
       statuses: write
-    runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
+      - name: Check out repository
+        uses: actions/checkout@v7
+      # Skip documentation builds when the commit message contains [skip docs].
+      - name: Check whether to skip docs
+        id: docs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          message=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT_SHA" \
+            --jq '.commit.message')
 
+          if [[ "$message" == *"[skip docs]"* ]]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Set up Julia 1.10
-        uses: julia-actions/setup-julia@v2
+        if: steps.docs.outputs.skip != 'true'
+        uses: julia-actions/setup-julia@v3
         with:
           version: "1.10"
-
       - name: Restore Julia cache
-        uses: julia-actions/cache@v2
-
+        if: steps.docs.outputs.skip != 'true'
+        uses: julia-actions/cache@v3
       - name: Instantiate docs environment
-        run: julia --project=docs/ -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
-
-      - name: Build & deploy documentation
+        if: steps.docs.outputs.skip != 'true'
+        run: julia --project=docs -e 'using Pkg; Pkg.develop(PackageSpec(path=pwd())); Pkg.instantiate()'
+      # Keep the heatmaps of the branch's latest benchmark sweep, if one has run.
+      - name: Find the latest sweep results
+        if: steps.docs.outputs.skip != 'true'
+        id: sweep
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            if (pr && pr.head.repo?.full_name !== context.payload.repository.full_name) return;
+            const branch = pr?.head.ref ?? context.ref.replace('refs/heads/', '');
+            const runs = github.paginate.iterator(github.rest.actions.listWorkflowRuns, {
+              ...context.repo, workflow_id: 'Benchmark.yml', branch, event: 'push', per_page: 100,
+              created: `>=${new Date(Date.now() - 90 * 86400e3).toISOString().slice(0, 10)}`
+            });
+            for await (const {data} of runs) {
+              for (const run of data) {
+                const name = `gpu-rhs-sweep-results-${run.head_sha}`;
+                const {data: {artifacts}} = await github.rest.actions.listWorkflowRunArtifacts({
+                  ...context.repo, run_id: run.id, name
+                });
+                if (artifacts.some(a => !a.expired)) {
+                  core.setOutput('name', name);
+                  core.setOutput('run-id', run.id);
+                  return;
+                }
+              }
+            }
+      - name: Download the latest sweep results
+        if: steps.sweep.outputs.name
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ steps.sweep.outputs.name }}
+          run-id: ${{ steps.sweep.outputs.run-id }}
+          github-token: ${{ github.token }}
+          path: sweep-results
+      - name: Build and deploy documentation
+        if: steps.docs.outputs.skip != 'true'
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}      # for Documenter via GitHub Actions
-          DOCUMENTER_KEY: ${{ secrets.DOCUMENTER_KEY }}  # optional: SSH deploy key
-        run: julia --project=docs/ --color=yes docs/make.jl
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}  # For Documenter via GitHub Actions
+          BENCHMARK_SWEEP_COMPARISON: ${{ steps.sweep.outputs.name && format('{0}/sweep-results/comparison.json', github.workspace) || '' }}
+        run: julia --project=docs --color=yes docs/make.jl

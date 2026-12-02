@@ -1,12 +1,12 @@
-using Trixi, TrixiCUDA
-using OrdinaryDiffEqSSPRK, OrdinaryDiffEqLowStorageRK
+using Trixi, TrixiShallowWater, TrixiCUDA
+using OrdinaryDiffEqLowStorageRK
 
-# The example is taken from the Trixi.jl
+# The example is taken from the TrixiShallowWater.jl
 
 ###############################################################################
 # semidiscretization of the shallow water equations
 
-equations = ShallowWaterEquations2D(gravity_constant = 9.81)
+equations = ShallowWaterEquations2D(gravity = 9.81)
 
 initial_condition = initial_condition_convergence_test # MMS EOC test
 
@@ -29,7 +29,8 @@ mesh = TreeMesh(coordinates_min, coordinates_max,
 
 # create the semi discretization object
 semi = SemidiscretizationHyperbolicGPU(mesh, equations, initial_condition, solver,
-                                       source_terms = source_terms_convergence_test)
+                                       source_terms = source_terms_convergence_test,
+                                       boundary_conditions = boundary_condition_periodic)
 
 ###############################################################################
 # ODE solvers, callbacks etc.

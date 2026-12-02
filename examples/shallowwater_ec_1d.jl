@@ -1,13 +1,13 @@
-using Trixi, TrixiCUDA
-using OrdinaryDiffEqSSPRK, OrdinaryDiffEqLowStorageRK
+using Trixi, TrixiShallowWater, TrixiCUDA
+using OrdinaryDiffEqLowStorageRK
 
-# The example is taken from the Trixi.jl
+# The example is taken from the TrixiShallowWater.jl
 
 ###############################################################################
 # Semidiscretization of the shallow water equations with a discontinuous
 # bottom topography function
 
-equations = ShallowWaterEquations1D(gravity_constant = 9.81)
+equations = ShallowWaterEquations1D(gravity = 9.81)
 
 # Initial condition with a truly discontinuous water height, velocity, and bottom
 # topography function as an academic testcase for entropy conservation.
@@ -56,7 +56,8 @@ mesh = TreeMesh(coordinates_min, coordinates_max,
                 periodicity = true)
 
 # Create the semi discretization object
-semi = SemidiscretizationHyperbolicGPU(mesh, equations, initial_condition, solver)
+semi = SemidiscretizationHyperbolicGPU(mesh, equations, initial_condition, solver,
+                                       boundary_conditions = boundary_condition_periodic)
 
 ###############################################################################
 # ODE solver

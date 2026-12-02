@@ -1,7 +1,7 @@
 name = "TrixiCUDA"
 uuid = "5056661c-942a-472c-b3bc-01507f717a60"
 authors = ["Huiyu Xie"]
-version = "1.0.0-DEV"
+version = "0.1.0"
 
 [deps]
 CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
@@ -12,21 +12,10 @@ StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 Trixi = "a7f1ee26-1774-49b1-8366-f1abc58fbfcb"
 
 [compat]
-Aqua = "0.8.18"
-CUDA = "6.4.2"
+CUDA = "6.5.1"
 GPUArraysCore = "0.2.1"
-Pkg = "1.10"
 Printf = "1.10"
 SciMLBase = "3.58"
 StaticArrays = "1.9.23"
-Test = "1.10"
-Trixi = "0.17.16"
+Trixi = "0.18.5"
 julia = "1.10"
-
-[extras]
-Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
-Pkg = "44cfe95a-1eb2-52ea-b672-e2afdf69b78f"
-Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
-
-[targets]
-test = ["Aqua", "Pkg", "Test"]

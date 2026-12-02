@@ -6,7 +6,7 @@ using Test
 # Adapted from TrixiShallowWater.jl (66644da):
 # https://github.com/trixi-framework/TrixiShallowWater.jl/blob/66644da94ebd3ad881f17379e17ffea456e15e51/examples/tree_1d_dgsem/elixir_shallowwater_shock_capturing.jl
 # The 1D stone-throw setup is extended uniformly in y, with zero y velocity.
-include("../test_macros.jl")
+include("../macros.jl")
 
 @testset "Shallow Water Shock Capturing 2D" begin
     equations = ShallowWaterEquations2D(gravity = 9.812, H0 = 1.75)

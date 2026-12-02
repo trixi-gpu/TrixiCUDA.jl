@@ -5,7 +5,7 @@ using Test
 
 # 2D extension of the Trixi 0.17.19 setup, with the same fluxes, indicator, degree, and refinement level:
 # https://github.com/trixi-framework/Trixi.jl/blob/v0.17.19/examples/tree_3d_dgsem/elixir_mhd_ec_shockcapturing.jl
-include("../test_macros.jl")
+include("../macros.jl")
 
 @testset "MHD Shock 2D" begin
     equations = IdealGlmMhdEquations2D(1.4; initial_c_h = 1.0) # set GLM speed explicitly without `GlmSpeedCallback` to avoid NaN

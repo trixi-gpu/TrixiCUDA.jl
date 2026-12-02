@@ -4,7 +4,7 @@ using Trixi, TrixiCUDA
 using Test
 
 # https://github.com/trixi-framework/Trixi.jl/blob/v0.17.19/examples/tree_3d_dgsem/elixir_hypdiff_nonperiodic.jl
-include("../test_macros.jl")
+include("../macros.jl")
 
 @testset "Hypdiff Nonperiodic 3D" begin
     equations = HyperbolicDiffusionEquations3D()

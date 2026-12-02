@@ -4,7 +4,7 @@ using Trixi, TrixiCUDA
 using Test
 
 # https://github.com/trixi-framework/Trixi.jl/blob/v0.17.19/examples/tree_2d_dgsem/elixir_eulermulti_es.jl
-include("../test_macros.jl")
+include("../macros.jl")
 
 @testset "Euler Multi ES 2D" begin
     equations = CompressibleEulerMulticomponentEquations2D(gammas = (1.4, 1.4, 1.4, 1.4),

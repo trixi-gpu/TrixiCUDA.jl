@@ -5,6 +5,8 @@ import CUDA
 CUDA.allowscalar(false)
 
 @testset "TrixiCUDA.jl tests" begin
+    # Package quality checks
+    include("aqua.jl")
 
     # Julia version info
     println("Julia version: ", VERSION)

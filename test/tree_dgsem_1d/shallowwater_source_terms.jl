@@ -5,7 +5,7 @@ using Test
 
 # Adapted from TrixiShallowWater.jl (66644da):
 # https://github.com/trixi-framework/TrixiShallowWater.jl/blob/66644da94ebd3ad881f17379e17ffea456e15e51/examples/tree_1d_dgsem/elixir_shallowwater_source_terms.jl
-include("../test_macros.jl")
+include("../macros.jl")
 
 @testset "Shallow Water Source Terms 1D" begin
     equations = ShallowWaterEquations1D(gravity = 9.81)

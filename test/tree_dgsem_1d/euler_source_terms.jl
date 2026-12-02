@@ -4,7 +4,7 @@ using Trixi, TrixiCUDA
 using Test
 
 # https://github.com/trixi-framework/Trixi.jl/blob/v0.17.19/examples/tree_1d_dgsem/elixir_euler_source_terms.jl
-include("../test_macros.jl")
+include("../macros.jl")
 
 @testset "Euler Source Terms 1D" begin
     equations = CompressibleEulerEquations1D(1.4)

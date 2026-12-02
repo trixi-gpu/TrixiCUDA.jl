@@ -4,7 +4,7 @@ using Trixi, TrixiCUDA
 using Test
 
 # https://github.com/trixi-framework/Trixi.jl/blob/v0.17.19/examples/tree_3d_dgsem/elixir_mhd_alfven_wave_mortar.jl
-include("../test_macros.jl")
+include("../macros.jl")
 
 @testset "MHD Alfven Wave Mortar 3D" begin
     equations = IdealGlmMhdEquations3D(5 / 3; initial_c_h = 1.0) # set GLM speed explicitly without `GlmSpeedCallback` to avoid NaN

@@ -1,9 +1,5 @@
 using Trixi, TrixiCUDA
-using OrdinaryDiffEq
-
-# Currently skip the issue of scalar indexing
-using CUDA
-CUDA.allowscalar(true)
+using OrdinaryDiffEqLowStorageRK
 
 # The example is taken from the Trixi.jl 
 
@@ -22,17 +18,17 @@ coordinates_max = 1.0 # maximum coordinate
 # Create a uniformly refined mesh with periodic boundaries
 mesh = TreeMesh(coordinates_min, coordinates_max,
                 initial_refinement_level = 4,
-                n_cells_max = 30_000) # set maximum capacity of tree data structure
+                periodicity = true)
 
 # A semidiscretization collects data structures and functions for the spatial discretization
 semi = SemidiscretizationHyperbolicGPU(mesh, equations, initial_condition_convergence_test,
-                                       solver)
+                                       solver, boundary_conditions = boundary_condition_periodic)
 
 ###############################################################################
 # ODE solvers, callbacks etc.
 
 # Create ODE problem with time span from 0.0 to 1.0
-ode = semidiscretizeGPU(semi, (0.0, 1.0)) # from TrixiCUDA.jl
+ode = semidiscretizeGPU(semi, (0.0, 1.0))
 
 # At the beginning of the main loop, the SummaryCallback prints a summary of the simulation setup
 # and resets the timers
@@ -56,9 +52,6 @@ callbacks = CallbackSet(summary_callback, analysis_callback, save_solution,
 # run the simulation
 
 # OrdinaryDiffEq's `solve` method evolves the solution in time and executes the passed callbacks
-sol = solve(ode, CarpenterKennedy2N54(williamson_condition = false),
+sol = solve(ode, CarpenterKennedy2N54(williamson_condition = false);
             dt = 1.0, # solve needs some value here but it will be overwritten by the stepsize_callback
-            save_everystep = false, callback = callbacks)
-
-# Print the timer summary
-summary_callback()
+            ode_default_options()..., callback = callbacks);

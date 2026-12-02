@@ -1,29 +1,29 @@
-# The `wrap_array` function in Trixi.jl is not compatible with GPU arrays,
-# so here we adapt `wrap_array` to work with GPU arrays.
-@inline function wrap_array(u_ode::CuArray, mesh::AbstractMesh, equations,
-                            dg::DG, cache)
-    # TODO: Assert array length before calling `reshape`
-    u_ode = reshape(u_ode, nvariables(equations), ntuple(_ -> nnodes(dg), ndims(mesh))...,
-                    nelements(cache.elements))
+# Get the polynomial degree from the solver basis.
+@inline polydeg(dg::DGSEM{<:LobattoLegendreBasisGPU}) = polydeg(dg.basis)
 
+# TODO: Keep more callback computations on the GPU and improve the interface to
+# reduce host transfers and avoid pass-through adapters like this one.
+
+# This method is still needed because Trixi.jl's callbacks (e.g., `StepsizeCallback` 
+# and `AnalysisCallback`) call `wrap_array` on the integrator state.
+@inline function wrap_array(u_ode::AbstractGPUArray, mesh::AbstractMesh, equations,
+                            dg::DGSEM, cache)
+    reshape(u_ode, nvariables(equations), ntuple(_ -> nnodes(dg), ndims(mesh))...,
+            nelements(dg, cache))
+end
+# Callbacks copy the GPU state to a host array that already has the expected layout.
+# Return it directly to support Trixi's existing callback interface.
+@inline function wrap_array_native(u_ode::Array, mesh::TreeMesh, equations,
+                                   dg::DGSEM{<:LobattoLegendreBasisGPU}, cache)
     return u_ode
 end
 
-# The `wrap_array_native` function in Trixi.jl is not compatible with GPU arrays,
-# so here we adapt `wrap_array_native` to work with GPU arrays.
-@inline function wrap_array_native(u_ode::CuArray, mesh::AbstractMesh, equations,
-                                   dg::DG, cache)
-    # TODO: Assert array length before calling `reshape`
-    u_ode = reshape(u_ode, nvariables(equations), ntuple(_ -> nnodes(dg), ndims(mesh))...,
-                    nelements(cache.elements))
-
-    return u_ode
+# FIXME: This is a temporary workaround to avoid scalar indexing issue.
+function volume_jacobian_tmp(element, mesh::TreeMesh, cache)
+    inverse_jacobian = Array(cache.elements.inverse_jacobian)
+    return inv(inverse_jacobian[element])^ndims(mesh)
 end
 
-# Do we really need to compute the coefficients on the GPU, and do we need to
-# initialize `du` and `u` with a 1D shape, as Trixi.jl does?
-# Note that the above questions also relate to whether using `wrap_array` and `wrap_array_native`.
-############################################################################## 
 # Kernel for computing the coefficients for 1D problems
 function compute_coefficients_kernel!(u, node_coordinates, func::Any, t,
                                       equations::AbstractEquations{1})
@@ -100,10 +100,11 @@ end
 function compute_coefficients_gpu(u, func, t, mesh::AbstractMesh{1}, equations, dg::DGSEM, cache)
     node_coordinates = cache.elements.node_coordinates
 
-    compute_coefficients_kernel = @cuda launch=false compute_coefficients_kernel!(u,
-                                                                                  node_coordinates,
-                                                                                  func, t,
-                                                                                  equations)
+    # Keep captured types in generated initial conditions concrete on Julia 1.10/1.11.
+    compute_coefficients_kernel = @cuda launch=false always_inline=true compute_coefficients_kernel!(u,
+                                                                                                     node_coordinates,
+                                                                                                     func, t,
+                                                                                                     equations)
     compute_coefficients_kernel(u, node_coordinates, func, t, equations;
                                 kernel_configurator_2d(compute_coefficients_kernel, size(u, 2),
                                                        size(u, 3))...)
@@ -115,10 +116,11 @@ end
 function compute_coefficients_gpu(u, func, t, mesh::AbstractMesh{2}, equations, dg::DGSEM, cache)
     node_coordinates = cache.elements.node_coordinates
 
-    compute_coefficients_kernel = @cuda launch=false compute_coefficients_kernel!(u,
-                                                                                  node_coordinates,
-                                                                                  func, t,
-                                                                                  equations)
+    # Keep captured types in generated initial conditions concrete on Julia 1.10/1.11.
+    compute_coefficients_kernel = @cuda launch=false always_inline=true compute_coefficients_kernel!(u,
+                                                                                                     node_coordinates,
+                                                                                                     func, t,
+                                                                                                     equations)
     compute_coefficients_kernel(u, node_coordinates, func, t, equations;
                                 kernel_configurator_2d(compute_coefficients_kernel, size(u, 2)^2,
                                                        size(u, 4))...)
@@ -126,17 +128,44 @@ function compute_coefficients_gpu(u, func, t, mesh::AbstractMesh{2}, equations, 
     return u
 end
 
-# Call kernels to compute the coefficients for 2D problems
+# Call kernels to compute the coefficients for 3D problems
 function compute_coefficients_gpu(u, func, t, mesh::AbstractMesh{3}, equations, dg::DGSEM, cache)
     node_coordinates = cache.elements.node_coordinates
 
-    compute_coefficients_kernel = @cuda launch=false compute_coefficients_kernel!(u,
-                                                                                  node_coordinates,
-                                                                                  func, t,
-                                                                                  equations)
+    compute_coefficients_kernel = @cuda launch=false always_inline=true compute_coefficients_kernel!(u,
+                                                                                                     node_coordinates,
+                                                                                                     func, t,
+                                                                                                     equations)
     compute_coefficients_kernel(u, node_coordinates, func, t, equations;
                                 kernel_configurator_2d(compute_coefficients_kernel, size(u, 2)^3,
                                                        size(u, 5))...)
 
     return u
+end
+
+# Helper functions to call the check to conservative terms for kernels.
+function calc_volume_integral!(du, u, mesh::TreeMesh, equations,
+                               volume_integral, dg::DGSEM, cache)
+    return calc_volume_integral!(du, u, mesh, have_nonconservative_terms(equations), equations,
+                                 volume_integral, dg, cache)
+end
+function calc_interface_flux!(surface_flux_values, mesh::TreeMesh, equations,
+                              surface_integral, dg::DGSEM, cache)
+    return calc_interface_flux!(surface_flux_values, mesh,
+                                have_nonconservative_terms(equations), equations,
+                                surface_integral, dg, cache)
+end
+function calc_boundary_flux!(cache, t,
+                             boundary_conditions::NamedTuple,
+                             mesh::Union{TreeMesh{1}, TreeMesh{2}}, equations,
+                             surface_integral, dg::DGSEM)
+    return calc_boundary_flux!(cache, t, boundary_conditions, mesh,
+                               have_nonconservative_terms(equations), equations,
+                               surface_integral, dg)
+end
+function calc_mortar_flux!(surface_flux_values, mesh::Union{TreeMesh{2}, TreeMesh{3}}, equations,
+                           mortar_l2, surface_integral, dg::DGSEM, cache)
+    return calc_mortar_flux!(surface_flux_values, mesh,
+                             have_nonconservative_terms(equations), equations,
+                             mortar_l2, surface_integral, dg, cache)
 end

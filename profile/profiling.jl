@@ -12,17 +12,18 @@ refinement_patches = ((type = "box", coordinates_min = (0.5, 0.5, 0.5),
 mesh = TreeMesh(coordinates_min, coordinates_max,
                 initial_refinement_level = 2,
                 refinement_patches = refinement_patches,
-                n_cells_max = 10_000)
+                periodicity = true)
 
 semi_gpu = SemidiscretizationHyperbolicGPU(mesh, equations, initial_condition, solver,
-                                           source_terms = source_terms_convergence_test)
+                                           source_terms = source_terms_convergence_test,
+                                           boundary_conditions = boundary_condition_periodic)
 
 tspan_gpu = (0.0, 1.0)
 t_gpu = 0.0
 
 # Semi on GPU
 equations_gpu, mesh_gpu, solver_gpu = semi_gpu.equations, semi_gpu.mesh, semi_gpu.solver
-cache_gpu, cache_cpu = semi_gpu.cache_gpu, semi_gpu.cache_cpu
+cache_gpu = semi_gpu.cache
 boundary_conditions_gpu, source_terms_gpu = semi_gpu.boundary_conditions, semi_gpu.source_terms
 
 # ODE on GPU
@@ -31,44 +32,35 @@ u_gpu = copy(ode_gpu.u0)
 du_gpu = similar(u_gpu)
 
 # Volume integral test
-TrixiCUDA.cuda_volume_integral!(du_gpu, u_gpu, mesh_gpu,
-                                Trixi.have_nonconservative_terms(equations_gpu),
-                                equations_gpu, solver_gpu.volume_integral, solver_gpu,
-                                cache_gpu, cache_cpu)
+TrixiCUDA.calc_volume_integral!(du_gpu, u_gpu, mesh_gpu, Trixi.have_nonconservative_terms(equations_gpu), equations_gpu,
+                                solver_gpu.volume_integral, solver_gpu, cache_gpu)
 
 # Prolong to interfaces test
-TrixiCUDA.cuda_prolong2interfaces!(u_gpu, mesh_gpu, equations_gpu, cache_gpu)
+TrixiCUDA.prolong2interfaces!(cache_gpu, u_gpu, mesh_gpu, equations_gpu, solver_gpu)
 
 # Interface flux test
-TrixiCUDA.cuda_interface_flux!(mesh_gpu,
-                               Trixi.have_nonconservative_terms(equations_gpu),
-                               equations_gpu, solver_gpu, cache_gpu)
+TrixiCUDA.calc_interface_flux!(cache_gpu.elements.surface_flux_values, mesh_gpu, Trixi.have_nonconservative_terms(equations_gpu),
+                               equations_gpu, solver_gpu.surface_integral, solver_gpu, cache_gpu)
 
 # Prolong to boundaries test
-TrixiCUDA.cuda_prolong2boundaries!(u_gpu, mesh_gpu, boundary_conditions_gpu,
-                                   equations_gpu, cache_gpu)
+TrixiCUDA.prolong2boundaries!(cache_gpu, u_gpu, mesh_gpu, equations_gpu, solver_gpu)
 
 # Boundary flux test
-TrixiCUDA.cuda_boundary_flux!(t_gpu, mesh_gpu, boundary_conditions_gpu,
-                              Trixi.have_nonconservative_terms(equations_gpu),
-                              equations_gpu, solver_gpu, cache_gpu)
+TrixiCUDA.calc_boundary_flux!(cache_gpu, t_gpu, boundary_conditions_gpu, mesh_gpu, equations_gpu, solver_gpu.surface_integral,
+                              solver_gpu)
 
 # Prolong to mortars test
-TrixiCUDA.cuda_prolong2mortars!(u_gpu, mesh_gpu,
-                                TrixiCUDA.check_cache_mortars(cache_gpu),
-                                solver_gpu, cache_gpu)
+TrixiCUDA.prolong2mortars!(cache_gpu, u_gpu, mesh_gpu, equations_gpu, solver_gpu.mortar, solver_gpu)
 
 # Mortar flux test
-TrixiCUDA.cuda_mortar_flux!(mesh_gpu, TrixiCUDA.check_cache_mortars(cache_gpu),
-                            Trixi.have_nonconservative_terms(equations_gpu),
-                            equations_gpu, solver_gpu, cache_gpu)
+TrixiCUDA.calc_mortar_flux!(cache_gpu.elements.surface_flux_values, mesh_gpu, Trixi.have_nonconservative_terms(equations_gpu), equations_gpu,
+                            solver_gpu.mortar, solver_gpu.surface_integral, solver_gpu, cache_gpu)
 
 # Surface integral test
-TrixiCUDA.cuda_surface_integral!(du_gpu, mesh_gpu, equations_gpu, solver_gpu, cache_gpu)
+TrixiCUDA.calc_surface_integral!(du_gpu, u_gpu, mesh_gpu, equations_gpu, solver_gpu.surface_integral, solver_gpu, cache_gpu)
 
 # Jacobian test
-TrixiCUDA.cuda_jacobian!(du_gpu, mesh_gpu, equations_gpu, cache_gpu)
+TrixiCUDA.apply_jacobian!(du_gpu, mesh_gpu, equations_gpu, solver_gpu, cache_gpu)
 
 # Sources test
-TrixiCUDA.cuda_sources!(du_gpu, u_gpu, t_gpu, source_terms_gpu,
-                        equations_gpu, cache_gpu)
+TrixiCUDA.calc_sources!(du_gpu, u_gpu, t_gpu, source_terms_gpu, equations_gpu, solver_gpu, cache_gpu)

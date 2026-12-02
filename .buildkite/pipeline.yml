@@ -1,0 +1,20 @@
+steps:
+  - label: "Test TrixiCUDA.jl - Julia {{matrix.julia}}"
+    matrix:
+      setup:
+        julia: ["1.10", "1.11", "1.12", "1.13"]
+    plugins:
+      - JuliaCI/julia#v1:
+          version: "{{matrix.julia}}"
+    command: |
+      julia --project=. -e '
+        using Pkg
+        println("--- :julia: Instantiating environment")
+        Pkg.update()
+        Pkg.status()
+        println("+++ :julia: Running tests")
+        Pkg.test()'
+    agents:
+      queue: "cuda"
+    if: build.message !~ /\[skip tests\]/
+    timeout_in_minutes: 60

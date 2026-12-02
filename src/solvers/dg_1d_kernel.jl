@@ -1,8 +1,9 @@
 # GPU kernels related to a DG semidiscretization in 1D.
 
-# Functions that end with `_kernel` are CUDA kernels that are going to be launched by 
-# the @cuda macro with parameters from the kernel configurator. They are purely run on 
-# the device (i.e., GPU).
+# TODO: We choose to enable the read-only L1/TEX cache path for some data below but some 
+# of them are fetched and read by each thread only once, the performance gain is not 
+# significant, consider enabling data persistence in L2 cache might be a better option for 
+# future optimization.
 
 # Kernel for calculating fluxes along normal direction
 function flux_kernel!(flux_arr, u, equations::AbstractEquations{1}, flux::Any)
@@ -22,7 +23,7 @@ function flux_kernel!(flux_arr, u, equations::AbstractEquations{1}, flux::Any)
 end
 
 # Kernel for calculating weak form
-function weak_form_kernel!(du, derivative_dhat, flux_arr)
+function weak_form_kernel!(du, derivative_hat, flux_arr)
     i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
     j = (blockIdx().y - 1) * blockDim().y + threadIdx().y
     k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
@@ -30,7 +31,7 @@ function weak_form_kernel!(du, derivative_dhat, flux_arr)
     if (i <= size(du, 1) && j <= size(du, 2) && k <= size(du, 3))
         @inbounds du[i, j, k] = zero(eltype(du)) # initialize `du` with zeros 
         for ii in axes(du, 2)
-            @inbounds du[i, j, k] += derivative_dhat[j, ii] * flux_arr[i, ii, k]
+            @inbounds du[i, j, k] += derivative_hat[j, ii] * flux_arr[i, ii, k]
         end
     end
 
@@ -39,7 +40,7 @@ end
 
 ############################################################################## New optimization
 # Kernel for calculating volume integrals with weak form
-function flux_weak_form_kernel!(du, u, derivative_dhat,
+function flux_weak_form_kernel!(du, u, derivative_hat,
                                 equations::AbstractEquations{1}, flux::Any)
     # Set tile width
     tile_width = size(du, 2)
@@ -52,15 +53,15 @@ function flux_weak_form_kernel!(du, u, derivative_dhat,
 
     # Get thread and block indices only we need to save registers
     tx, ty = threadIdx().x, threadIdx().y
-    k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
+    k = blockIdx().x
 
     # Tile the computation (restrict to one tile here)
     value = zero(eltype(du))
 
-    # Load global `derivative_dhat` into shared memory
+    # Load global `derivative_hat` into shared memory
     for ty2 in axes(du, 2)
         # Transposed load
-        @inbounds shmem_dhat[ty2, ty] = derivative_dhat[ty, ty2]
+        @inbounds shmem_dhat[ty2, ty] = derivative_hat[ty, ty2]
     end
 
     # Compute flux values
@@ -142,7 +143,7 @@ function volume_flux_integral_kernel!(du, u, derivative_split,
 
     # Get thread and block indices only we need to save registers
     ty = threadIdx().y
-    k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
+    k = blockIdx().x
 
     # Tile the computation (set to one tile here)
     # Initialize the values
@@ -250,7 +251,7 @@ function volume_flux_integral_kernel!(du, u, derivative_split,
 
     # Get thread and block indices only we need to save registers
     ty = threadIdx().y
-    k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
+    k = blockIdx().x
 
     # Tile the computation (set to one tile here)
     # Initialize the values
@@ -399,7 +400,7 @@ function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split,
 
     # Get thread and block indices only we need to save registers
     ty = threadIdx().y
-    k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
+    k = blockIdx().x
 
     # Load global `derivative_split` into shared memory
     for ty2 in axes(du, 2)
@@ -424,7 +425,7 @@ function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split,
         @inbounds begin
             # Initialize `du` with zeros
             shmem_value[tx, ty] = zero(eltype(du))
-            # Initialize `fstar` side columes with zeros 
+            # Initialize `fstar` side columns with zeros 
             shmem_fstar1[tx, 1] = zero(eltype(du))
             shmem_fstar1[tx, tile_width + 1] = zero(eltype(du))
         end
@@ -581,7 +582,7 @@ function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split,
 
     # Get thread and block indices only we need to save registers
     ty = threadIdx().y
-    k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
+    k = blockIdx().x
 
     # Load global `derivative_split` into shared memory
     for ty2 in axes(du, 2)
@@ -615,11 +616,11 @@ function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split,
 
             # TODO: Remove shared memory for `fstar` and use local memory
 
-            # Initialize `fstar` side columes with zeros (1: left)
+            # Initialize `fstar` side columns with zeros (1: left)
             shmem_fstar1[tx, 1, 1] = zero(eltype(du))
             shmem_fstar1[tx, tile_width + 1, 1] = zero(eltype(du))
 
-            # Initialize `fstar` side columes with zeros (2: right)
+            # Initialize `fstar` side columns with zeros (2: right)
             shmem_fstar1[tx, 1, 2] = zero(eltype(du))
             shmem_fstar1[tx, tile_width + 1, 2] = zero(eltype(du))
         end
@@ -678,8 +679,8 @@ function prolong_interfaces_kernel!(interfaces_u, u, neighbor_ids)
 
     if (j <= size(interfaces_u, 2) && k <= size(interfaces_u, 3))
         @inbounds begin
-            left_element = neighbor_ids[1, k]
-            right_element = neighbor_ids[2, k]
+            left_element = ldg_nc(neighbor_ids, 1, k)
+            right_element = ldg_nc(neighbor_ids, 2, k)
 
             interfaces_u[1, j, k] = u[j, size(u, 2), left_element]
             interfaces_u[2, j, k] = u[j, 1, right_element]
@@ -739,8 +740,8 @@ function interface_flux_kernel!(surface_flux_values, surface_flux_arr, neighbor_
 
     if (i <= size(surface_flux_values, 1) && j <= size(surface_flux_arr, 2))
         @inbounds begin
-            left_id = neighbor_ids[1, j]
-            right_id = neighbor_ids[2, j]
+            left_id = ldg_nc(neighbor_ids, 1, j)
+            right_id = ldg_nc(neighbor_ids, 2, j)
 
             surface_flux_values[i, 2, left_id] = surface_flux_arr[i, j]
             surface_flux_values[i, 1, right_id] = surface_flux_arr[i, j]
@@ -758,8 +759,8 @@ function interface_flux_kernel!(surface_flux_values, surface_flux_arr, noncons_l
 
     if (i <= size(surface_flux_values, 1) && j <= size(surface_flux_arr, 2))
         @inbounds begin
-            left_id = neighbor_ids[1, j]
-            right_id = neighbor_ids[2, j]
+            left_id = ldg_nc(neighbor_ids, 1, j)
+            right_id = ldg_nc(neighbor_ids, 2, j)
 
             surface_flux_values[i, 2, left_id] = surface_flux_arr[i, j] +
                                                  0.5f0 * noncons_left_arr[i, j]
@@ -778,8 +779,8 @@ function prolong_boundaries_kernel!(boundaries_u, u, neighbor_ids, neighbor_side
 
     if (j <= size(boundaries_u, 2) && k <= size(boundaries_u, 3))
         @inbounds begin
-            element = neighbor_ids[k]
-            side = neighbor_sides[k]
+            element = ldg_nc(neighbor_ids, k)
+            side = ldg_nc(neighbor_sides, k)
 
             boundaries_u[1, j, k] = u[j, size(u, 2), element] * (2 - side) # set to 0 instead of NaN
             boundaries_u[2, j, k] = u[j, 1, element] * (side - 1) # set to 0 instead of NaN
@@ -801,9 +802,9 @@ function boundary_flux_kernel!(surface_flux_values, boundaries_u, node_coordinat
             boundary = boundary_arr[k]
             direction = (indices_arr[1] <= boundary) + (indices_arr[2] <= boundary)
 
-            neighbor = neighbor_ids[boundary]
-            side = neighbor_sides[boundary]
-            orientation = orientations[boundary]
+            neighbor = ldg_nc(neighbor_ids, boundary)
+            side = ldg_nc(neighbor_sides, boundary)
+            orientation = ldg_nc(orientations, boundary)
         end
 
         u_ll, u_rr = get_surface_node_vars(boundaries_u, equations, boundary)
@@ -836,7 +837,7 @@ end
 function boundary_flux_kernel!(surface_flux_values, boundaries_u, node_coordinates, t, boundary_arr,
                                indices_arr, neighbor_ids, neighbor_sides, orientations,
                                boundary_conditions::NamedTuple, equations::AbstractEquations{1},
-                               surface_flux::Any, nonconservative_flux::Any)
+                               surface_flux::Any, nonconservative_terms::True)
     k = (blockIdx().x - 1) * blockDim().x + threadIdx().x
 
     if (k <= length(boundary_arr))
@@ -844,9 +845,9 @@ function boundary_flux_kernel!(surface_flux_values, boundaries_u, node_coordinat
             boundary = boundary_arr[k]
             direction = (indices_arr[1] <= boundary) + (indices_arr[2] <= boundary)
 
-            neighbor = neighbor_ids[boundary]
-            side = neighbor_sides[boundary]
-            orientation = orientations[boundary]
+            neighbor = ldg_nc(neighbor_ids, boundary)
+            side = ldg_nc(neighbor_sides, boundary)
+            orientation = ldg_nc(orientations, boundary)
         end
 
         u_ll, u_rr = get_surface_node_vars(boundaries_u, equations, boundary)
@@ -855,15 +856,11 @@ function boundary_flux_kernel!(surface_flux_values, boundaries_u, node_coordinat
 
         # TODO: Improve this part
         if direction == 1
-            flux_node = boundary_conditions[1](u_inner, orientation, direction, x, t, surface_flux,
-                                               equations)
-            noncons_flux_node = boundary_conditions[1](u_inner, orientation, direction, x, t,
-                                                       nonconservative_flux, equations)
+            flux_node, noncons_flux_node = boundary_conditions[1](u_inner, orientation, direction,
+                                                                  x, t, surface_flux, equations)
         else
-            flux_node = boundary_conditions[2](u_inner, orientation, direction, x, t, surface_flux,
-                                               equations)
-            noncons_flux_node = boundary_conditions[2](u_inner, orientation, direction, x, t,
-                                                       nonconservative_flux, equations)
+            flux_node, noncons_flux_node = boundary_conditions[2](u_inner, orientation, direction,
+                                                                  x, t, surface_flux, equations)
         end
 
         for ii in axes(surface_flux_values, 1)
@@ -876,7 +873,7 @@ function boundary_flux_kernel!(surface_flux_values, boundaries_u, node_coordinat
 end
 
 # Kernel for calculating surface integrals
-function surface_integral_kernel!(du, factor_arr, surface_flux_values,
+function surface_integral_kernel!(du, inverse_weights, surface_flux_values,
                                   equations::AbstractEquations{1})
     i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
     j = (blockIdx().y - 1) * blockDim().y + threadIdx().y
@@ -884,8 +881,8 @@ function surface_integral_kernel!(du, factor_arr, surface_flux_values,
 
     if (i <= size(du, 1) && j <= size(du, 2) && k <= size(du, 3))
         @inbounds begin
-            du[i, j, k] -= surface_flux_values[i, 1, k] * isequal(j, 1) * factor_arr[1]
-            du[i, j, k] += surface_flux_values[i, 2, k] * isequal(j, size(du, 2)) * factor_arr[2]
+            du[i, j, k] -= surface_flux_values[i, 1, k] * isequal(j, 1) * inverse_weights[1]
+            du[i, j, k] += surface_flux_values[i, 2, k] * isequal(j, size(du, 2)) * inverse_weights[end]
         end
     end
 
@@ -899,7 +896,7 @@ function jacobian_kernel!(du, inverse_jacobian, equations::AbstractEquations{1})
     k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
 
     if (i <= size(du, 1) && j <= size(du, 2) && k <= size(du, 3))
-        @inbounds du[i, j, k] *= -inverse_jacobian[k]
+        @inbounds du[i, j, k] *= -ldg_nc(inverse_jacobian, k)
     end
 
     return nothing

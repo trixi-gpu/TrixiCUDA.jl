@@ -1,16 +1,12 @@
-using Trixi, TrixiCUDA
-using OrdinaryDiffEq
+using Trixi, TrixiShallowWater, TrixiCUDA
+using OrdinaryDiffEqLowStorageRK
 
-# Currently skip the issue of scalar indexing
-using CUDA
-CUDA.allowscalar(true)
-
-# The example is taken from the Trixi.jl
+# The example is taken from the TrixiShallowWater.jl
 
 ###############################################################################
 # Semidiscretization of the shallow water equations
 
-equations = ShallowWaterEquations1D(gravity_constant = 9.81)
+equations = ShallowWaterEquations1D(gravity = 9.81)
 
 initial_condition = initial_condition_convergence_test
 
@@ -29,18 +25,18 @@ coordinates_min = 0.0
 coordinates_max = sqrt(2.0)
 mesh = TreeMesh(coordinates_min, coordinates_max,
                 initial_refinement_level = 3,
-                n_cells_max = 10_000,
                 periodicity = true)
 
 # create the semi discretization object
 semi = SemidiscretizationHyperbolicGPU(mesh, equations, initial_condition, solver,
-                                       source_terms = source_terms_convergence_test)
+                                       source_terms = source_terms_convergence_test,
+                                       boundary_conditions = boundary_condition_periodic)
 
 ###############################################################################
 # ODE solvers, callbacks etc.
 
 tspan = (0.0, 1.0)
-ode = semidiscretizeGPU(semi, tspan) # from TrixiCUDA.jl
+ode = semidiscretizeGPU(semi, tspan)
 
 summary_callback = SummaryCallback()
 
@@ -61,4 +57,3 @@ callbacks = CallbackSet(summary_callback, analysis_callback, alive_callback, sav
 # use a Runge-Kutta method with automatic (error based) time step size control
 sol = solve(ode, RDPK3SpFSAL49(); abstol = 1.0e-8, reltol = 1.0e-8,
             ode_default_options()..., callback = callbacks);
-summary_callback() # print the timer summary

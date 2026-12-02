@@ -3,7 +3,8 @@ module EulerSourceTermsNonperiodic1D
 using Trixi, TrixiCUDA
 using Test
 
-include("../test_macros.jl")
+# https://github.com/trixi-framework/Trixi.jl/blob/v0.17.19/examples/tree_1d_dgsem/elixir_euler_source_terms_nonperiodic.jl
+include("../macros.jl")
 
 @testset "Euler Source Terms Nonperiodic 1D" begin
     equations = CompressibleEulerEquations1D(1.4)
@@ -14,14 +15,13 @@ include("../test_macros.jl")
     boundary_conditions = (x_neg = boundary_condition,
                            x_pos = boundary_condition)
 
-    solver = DGSEM(polydeg = 3, surface_flux = flux_lax_friedrichs)
-    solver_gpu = DGSEMGPU(polydeg = 3, surface_flux = flux_lax_friedrichs)
+    solver = DGSEM(polydeg = 3, surface_flux = FluxLaxFriedrichs(max_abs_speed_naive))
+    solver_gpu = DGSEMGPU(polydeg = 3, surface_flux = FluxLaxFriedrichs(max_abs_speed_naive))
 
     coordinates_min = (0.0,)
     coordinates_max = (2.0,)
     mesh = TreeMesh(coordinates_min, coordinates_max,
                     initial_refinement_level = 4,
-                    n_cells_max = 10_000,
                     periodicity = false)
 
     semi = SemidiscretizationHyperbolic(mesh, equations, initial_condition, solver,
@@ -39,7 +39,7 @@ include("../test_macros.jl")
 
     # Semi on GPU
     equations_gpu, mesh_gpu, solver_gpu = semi_gpu.equations, semi_gpu.mesh, semi_gpu.solver
-    cache_gpu, cache_cpu = semi_gpu.cache_gpu, semi_gpu.cache_cpu
+    cache_gpu = semi_gpu.cache
     boundary_conditions_gpu, source_terms_gpu = semi_gpu.boundary_conditions, semi_gpu.source_terms
 
     # ODE on CPU
@@ -58,54 +58,48 @@ include("../test_macros.jl")
 
     # Tests for semidiscretization process
     @test_approx (u_gpu, u) # du is initlaizaed as undefined, cannot test now
-    Trixi.reset_du!(du, solver, cache)
+    Trixi.set_zero!(du, solver, cache)
 
-    TrixiCUDA.cuda_volume_integral!(du_gpu, u_gpu, mesh_gpu,
-                                    Trixi.have_nonconservative_terms(equations_gpu),
-                                    equations_gpu, solver_gpu.volume_integral, solver_gpu,
-                                    cache_gpu, cache_cpu)
-    Trixi.calc_volume_integral!(du, u, mesh, Trixi.have_nonconservative_terms(equations),
+    TrixiCUDA.calc_volume_integral!(du_gpu, u_gpu, mesh_gpu, equations_gpu,
+                                    solver_gpu.volume_integral, solver_gpu, cache_gpu)
+    Trixi.calc_volume_integral!(nothing, du, u, mesh, Trixi.have_nonconservative_terms(equations),
                                 equations, solver.volume_integral, solver, cache)
     @test_approx (du_gpu, du)
 
-    TrixiCUDA.cuda_prolong2interfaces!(u_gpu, mesh_gpu, equations_gpu, cache_gpu)
-    Trixi.prolong2interfaces!(cache, u, mesh, equations, solver.surface_integral, solver)
+    TrixiCUDA.prolong2interfaces!(cache_gpu, u_gpu, mesh_gpu, equations_gpu, solver_gpu)
+    Trixi.prolong2interfaces!(cache, u, mesh, equations, solver)
     @test_approx (cache_gpu.interfaces.u, cache.interfaces.u)
 
-    TrixiCUDA.cuda_interface_flux!(mesh_gpu,
-                                   Trixi.have_nonconservative_terms(equations_gpu),
-                                   equations_gpu, solver_gpu, cache_gpu)
+    TrixiCUDA.calc_interface_flux!(cache_gpu.elements.surface_flux_values, mesh_gpu, equations_gpu,
+                                   solver_gpu.surface_integral, solver_gpu, cache_gpu)
     Trixi.calc_interface_flux!(cache.elements.surface_flux_values, mesh,
                                Trixi.have_nonconservative_terms(equations), equations,
                                solver.surface_integral, solver, cache)
     @test_approx (cache_gpu.elements.surface_flux_values,
                   cache.elements.surface_flux_values)
 
-    TrixiCUDA.cuda_prolong2boundaries!(u_gpu, mesh_gpu, boundary_conditions_gpu,
-                                       equations_gpu, cache_gpu)
-    Trixi.prolong2boundaries!(cache, u, mesh, equations, solver.surface_integral, solver)
+    TrixiCUDA.prolong2boundaries!(cache_gpu, u_gpu, mesh_gpu, equations_gpu, solver_gpu)
+    Trixi.prolong2boundaries!(nothing, cache, u, mesh, equations, solver)
     @test_approx (cache_gpu.boundaries.u, cache.boundaries.u)
 
-    TrixiCUDA.cuda_boundary_flux!(t_gpu, mesh_gpu, boundary_conditions_gpu,
-                                  Trixi.have_nonconservative_terms(equations_gpu),
-                                  equations_gpu, solver_gpu, cache_gpu)
-    Trixi.calc_boundary_flux!(cache, t, boundary_conditions, mesh, equations,
+    TrixiCUDA.calc_boundary_flux!(cache_gpu, t_gpu, boundary_conditions_gpu, mesh_gpu, equations_gpu, solver_gpu.surface_integral,
+                                  solver_gpu)
+    Trixi.calc_boundary_flux!(nothing, cache, t, boundary_conditions, mesh, equations,
                               solver.surface_integral, solver)
     @test_approx (cache_gpu.elements.surface_flux_values,
                   cache.elements.surface_flux_values)
 
-    TrixiCUDA.cuda_surface_integral!(du_gpu, mesh_gpu, equations_gpu, solver_gpu, cache_gpu)
-    Trixi.calc_surface_integral!(du, u, mesh, equations, solver.surface_integral,
+    TrixiCUDA.calc_surface_integral!(du_gpu, u_gpu, mesh_gpu, equations_gpu, solver_gpu.surface_integral, solver_gpu, cache_gpu)
+    Trixi.calc_surface_integral!(nothing, du, u, mesh, equations, solver.surface_integral,
                                  solver, cache)
     @test_approx (du_gpu, du)
 
-    TrixiCUDA.cuda_jacobian!(du_gpu, mesh_gpu, equations_gpu, cache_gpu)
-    Trixi.apply_jacobian!(du, mesh, equations, solver, cache)
+    TrixiCUDA.apply_jacobian!(du_gpu, mesh_gpu, equations_gpu, solver_gpu, cache_gpu)
+    Trixi.apply_jacobian!(nothing, du, mesh, equations, solver, cache)
     @test_approx (du_gpu, du)
 
-    TrixiCUDA.cuda_sources!(du_gpu, u_gpu, t_gpu, source_terms_gpu,
-                            equations_gpu, cache_gpu)
-    Trixi.calc_sources!(du, u, t, source_terms, equations, solver, cache)
+    TrixiCUDA.calc_sources!(du_gpu, u_gpu, t_gpu, source_terms_gpu, equations_gpu, solver_gpu, cache_gpu)
+    Trixi.calc_sources!(nothing, du, u, t, source_terms, equations, solver, cache)
     @test_approx (du_gpu, du)
 end
 

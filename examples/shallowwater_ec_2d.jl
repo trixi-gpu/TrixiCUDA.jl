@@ -1,17 +1,13 @@
-using Trixi, TrixiCUDA
-using OrdinaryDiffEq
+using Trixi, TrixiShallowWater, TrixiCUDA
+using OrdinaryDiffEqLowStorageRK
 
-# Currently skip the issue of scalar indexing
-using CUDA
-CUDA.allowscalar(true)
-
-# The example is taken from the Trixi.jl
+# The example is taken from the TrixiShallowWater.jl
 
 ###############################################################################
 # semidiscretization of the shallow water equations with a discontinuous
 # bottom topography function
 
-equations = ShallowWaterEquations2D(gravity_constant = 9.81)
+equations = ShallowWaterEquations2D(gravity = 9.81)
 
 # Note, this initial condition is used to compute errors in the analysis callback but the initialization is
 # overwritten by `initial_condition_ec_discontinuous_bottom` below.
@@ -32,16 +28,17 @@ coordinates_min = (-1.0, -1.0)
 coordinates_max = (1.0, 1.0)
 mesh = TreeMesh(coordinates_min, coordinates_max,
                 initial_refinement_level = 2,
-                n_cells_max = 10_000)
+                periodicity = true)
 
 # Create the semi discretization object
-semi = SemidiscretizationHyperbolicGPU(mesh, equations, initial_condition, solver)
+semi = SemidiscretizationHyperbolicGPU(mesh, equations, initial_condition, solver,
+                                       boundary_conditions = boundary_condition_periodic)
 
 ###############################################################################
 # ODE solver
 
 tspan = (0.0, 2.0)
-ode = semidiscretizeGPU(semi, tspan) # from TrixiCUDA.jl
+ode = semidiscretizeGPU(semi, tspan)
 
 ###############################################################################
 # Workaround to set a discontinuous bottom topography and initial condition for debugging and testing.
@@ -84,17 +81,19 @@ function initial_condition_ec_discontinuous_bottom(x, t, element_id,
 end
 
 # point to the data we want to augment
-u = Trixi.wrap_array(ode.u0, semi)
+u = Array(ode.u0)
 # reset the initial condition
-for element in eachelement(semi.solver, semi.cache_cpu)
+for element in eachelement(semi.solver, semi.cache)
     for j in eachnode(semi.solver), i in eachnode(semi.solver)
-        x_node = Trixi.get_node_coords(semi.cache_cpu.elements.node_coordinates, equations,
+        x_node = Trixi.get_node_coords(Array(semi.cache.elements.node_coordinates), equations,
                                        semi.solver, i, j, element)
         u_node = initial_condition_ec_discontinuous_bottom(x_node, first(tspan), element,
                                                            equations)
         Trixi.set_node_vars!(u, u_node, equations, semi.solver, i, j, element)
     end
 end
+# copy the modified initial condition back to the GPU
+copyto!(ode.u0, u)
 
 ###############################################################################
 # Callbacks
@@ -118,7 +117,6 @@ callbacks = CallbackSet(summary_callback, analysis_callback, alive_callback, sav
 ###############################################################################
 # run the simulation
 
-sol = solve(ode, CarpenterKennedy2N54(williamson_condition = false),
+sol = solve(ode, CarpenterKennedy2N54(williamson_condition = false);
             dt = 1.0, # solve needs some value here but it will be overwritten by the stepsize_callback
-            save_everystep = false, callback = callbacks);
-summary_callback() # print the timer summary
+            ode_default_options()..., callback = callbacks);

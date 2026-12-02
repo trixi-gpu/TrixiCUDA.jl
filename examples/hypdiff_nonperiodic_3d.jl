@@ -1,7 +1,6 @@
 using Trixi, TrixiCUDA
-using OrdinaryDiffEq
+using OrdinaryDiffEqLowStorageRK
 
-# Currently skip the issue of scalar indexing
 using CUDA
 CUDA.allowscalar(true)
 
@@ -26,18 +25,17 @@ coordinates_min = (0.0, 0.0, 0.0)
 coordinates_max = (1.0, 1.0, 1.0)
 mesh = TreeMesh(coordinates_min, coordinates_max,
                 initial_refinement_level = 2,
-                n_cells_max = 30_000,
                 periodicity = (false, true, true))
 
 semi = SemidiscretizationHyperbolicGPU(mesh, equations, initial_condition, solver,
-                                       source_terms = source_terms_poisson_nonperiodic,
-                                       boundary_conditions = boundary_conditions)
+                                       boundary_conditions = boundary_conditions,
+                                       source_terms = source_terms_poisson_nonperiodic)
 
 ###############################################################################
 # ODE solvers, callbacks etc.
 
 tspan = (0.0, 5.0)
-ode = semidiscretizeGPU(semi, tspan) # from TrixiCUDA.jl
+ode = semidiscretizeGPU(semi, tspan)
 
 summary_callback = SummaryCallback()
 
@@ -65,7 +63,6 @@ callbacks = CallbackSet(summary_callback, steady_state_callback,
 ###############################################################################
 # run the simulation
 
-sol = Trixi.solve(ode, Trixi.HypDiffN3Erk3Sstar52(),
-                  dt = 1.0, # solve needs some value here but it will be overwritten by the stepsize_callback
-                  save_everystep = false, callback = callbacks)
-summary_callback() # print the timer summary
+sol = solve(ode, CarpenterKennedy2N54(williamson_condition = false);
+            dt = 1.0, # solve needs some value here but it will be overwritten by the stepsize_callback
+            ode_default_options()..., callback = callbacks);

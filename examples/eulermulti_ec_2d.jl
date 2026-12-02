@@ -1,16 +1,13 @@
 using Trixi, TrixiCUDA
-using OrdinaryDiffEq
-
-# Currently skip the issue of scalar indexing
-using CUDA
-CUDA.allowscalar(true)
+using OrdinaryDiffEqLowStorageRK
 
 # The example is taken from the Trixi.jl
 
 ###############################################################################
 # semidiscretization of the compressible Euler multicomponent equations
-equations = CompressibleEulerMulticomponentEquations2D(gammas = 1.4,
-                                                       gas_constants = 0.4)
+
+equations = CompressibleEulerMulticomponentEquations2D(gammas = (1.4, 1.4, 1.4),
+                                                       gas_constants = (0.4, 0.4, 0.4))
 
 initial_condition = initial_condition_weak_blast_wave
 
@@ -22,15 +19,16 @@ coordinates_min = (-2.0, -2.0)
 coordinates_max = (2.0, 2.0)
 mesh = TreeMesh(coordinates_min, coordinates_max,
                 initial_refinement_level = 5,
-                n_cells_max = 10_000)
+                periodicity = true)
 
-semi = SemidiscretizationHyperbolicGPU(mesh, equations, initial_condition, solver)
+semi = SemidiscretizationHyperbolicGPU(mesh, equations, initial_condition, solver,
+                                       boundary_conditions = boundary_condition_periodic)
 
 ###############################################################################
 # ODE solvers, callbacks etc.
 
 tspan = (0.0, 0.4)
-ode = semidiscretizeGPU(semi, tspan) # from TrixiCUDA.jl
+ode = semidiscretizeGPU(semi, tspan)
 
 summary_callback = SummaryCallback()
 
@@ -56,7 +54,6 @@ callbacks = CallbackSet(summary_callback,
 ###############################################################################
 # run the simulation
 
-sol = solve(ode, CarpenterKennedy2N54(williamson_condition = false),
+sol = solve(ode, CarpenterKennedy2N54(williamson_condition = false);
             dt = 1.0, # solve needs some value here but it will be overwritten by the stepsize_callback
-            save_everystep = false, callback = callbacks);
-summary_callback() # print the timer summary
+            ode_default_options()..., callback = callbacks);

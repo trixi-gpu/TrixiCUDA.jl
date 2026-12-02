@@ -1,7 +1,5 @@
 **/Manifest.toml
+LocalPreferences.toml
+
 out*/
 docs/build
-
-.DS_Store
-
-LocalPreferences.toml

@@ -1,8 +1,9 @@
 # GPU kernels related to a DG semidiscretization in 3D.
 
-# Functions that end with `_kernel` are CUDA kernels that are going to be launched by 
-# the @cuda macro with parameters from the kernel configurator. They are purely run on 
-# the device (i.e., GPU).
+# TODO: We choose to enable the read-only L1/TEX cache path for some data below but some 
+# of them are fetched and read by each thread only once, the performance gain is not 
+# significant, consider enabling data persistence in L2 cache might be a better option for 
+# future optimization.
 
 # Kernel for calculating fluxes along normal directions
 function flux_kernel!(flux_arr1, flux_arr2, flux_arr3, u, equations::AbstractEquations{3},
@@ -36,7 +37,7 @@ function flux_kernel!(flux_arr1, flux_arr2, flux_arr3, u, equations::AbstractEqu
 end
 
 # Kernel for calculating weak form
-function weak_form_kernel!(du, derivative_dhat, flux_arr1, flux_arr2, flux_arr3)
+function weak_form_kernel!(du, derivative_hat, flux_arr1, flux_arr2, flux_arr3)
     i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
     j = (blockIdx().y - 1) * blockDim().y + threadIdx().y
     k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
@@ -51,9 +52,9 @@ function weak_form_kernel!(du, derivative_dhat, flux_arr1, flux_arr2, flux_arr3)
         @inbounds du[i, j1, j2, j3, k] = zero(eltype(du)) # initialize `du` with zeros
 
         for ii in axes(du, 2)
-            @inbounds du[i, j1, j2, j3, k] += derivative_dhat[j1, ii] * flux_arr1[i, ii, j2, j3, k] +
-                                              derivative_dhat[j2, ii] * flux_arr2[i, j1, ii, j3, k] +
-                                              derivative_dhat[j3, ii] * flux_arr3[i, j1, j2, ii, k]
+            @inbounds du[i, j1, j2, j3, k] += derivative_hat[j1, ii] * flux_arr1[i, ii, j2, j3, k] +
+                                              derivative_hat[j2, ii] * flux_arr2[i, j1, ii, j3, k] +
+                                              derivative_hat[j3, ii] * flux_arr3[i, j1, j2, ii, k]
         end
     end
 
@@ -62,7 +63,7 @@ end
 
 ############################################################################## New optimization
 # Kernel for calculating volume integrals with weak form
-function flux_weak_form_kernel!(du, u, derivative_dhat,
+function flux_weak_form_kernel!(du, u, derivative_hat,
                                 equations::AbstractEquations{3}, flux::Any)
     # Set tile width
     tile_width = size(du, 2)
@@ -76,7 +77,7 @@ function flux_weak_form_kernel!(du, u, derivative_dhat,
 
     # Get thread and block indices only we need save registers
     tx, ty = threadIdx().x, threadIdx().y
-    k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
+    k = blockIdx().x
     ty1 = div(ty - 1, tile_width^2) + 1
     ty2 = div(rem(ty - 1, tile_width^2), tile_width) + 1
     ty3 = rem(rem(ty - 1, tile_width^2), tile_width) + 1
@@ -84,9 +85,9 @@ function flux_weak_form_kernel!(du, u, derivative_dhat,
     # Tile the computation (restrict to one tile here)
     value = zero(eltype(du))
 
-    # Load global `derivative_dhat` into shared memory
+    # Load global `derivative_hat` into shared memory
     # Transposed load
-    @inbounds shmem_dhat[ty1, ty2] = derivative_dhat[ty2, ty1]
+    @inbounds shmem_dhat[ty1, ty2] = derivative_hat[ty2, ty1]
 
     # Compute flux values
     u_node = get_node_vars(u, equations, ty1, ty2, ty3, k)
@@ -199,7 +200,7 @@ function volume_flux_integral_kernel!(du, u, derivative_split,
 
     # Get thread and block indices only we need save registers
     ty = threadIdx().y
-    k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
+    k = blockIdx().x
     ty1 = div(ty - 1, tile_width^2) + 1
     ty2 = div(rem(ty - 1, tile_width^2), tile_width) + 1
     ty3 = rem(rem(ty - 1, tile_width^2), tile_width) + 1
@@ -352,7 +353,7 @@ function volume_flux_integral_kernel!(du, u, derivative_split,
 
     # Get thread and block indices only we need save registers
     ty = threadIdx().y
-    k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
+    k = blockIdx().x
     ty1 = div(ty - 1, tile_width^2) + 1
     ty2 = div(rem(ty - 1, tile_width^2), tile_width) + 1
     ty3 = rem(rem(ty - 1, tile_width^2), tile_width) + 1
@@ -611,7 +612,7 @@ function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split,
 
     # Get thread and block indices only we need save registers
     ty = threadIdx().y
-    k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
+    k = blockIdx().x
     ty1 = div(ty - 1, tile_width^2) + 1
     ty2 = div(rem(ty - 1, tile_width^2), tile_width) + 1
     ty3 = rem(rem(ty - 1, tile_width^2), tile_width) + 1
@@ -647,7 +648,7 @@ function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split,
         @inbounds begin
             # Initialize `du` with zeros
             shmem_value[tx, ty1, ty2, ty3] = zero(eltype(du))
-            # Initialize `fstar` side columes with zeros 
+            # Initialize `fstar` side columns with zeros 
             shmem_fstar1[tx, 1, ty2, ty3] = zero(eltype(du))
             shmem_fstar1[tx, tile_width + 1, ty2, ty3] = zero(eltype(du))
             shmem_fstar2[tx, ty1, 1, ty3] = zero(eltype(du))
@@ -948,7 +949,7 @@ function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split,
 
     # Get thread and block indices only we need save registers
     ty = threadIdx().y
-    k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
+    k = blockIdx().x
     ty1 = div(ty - 1, tile_width^2) + 1
     ty2 = div(rem(ty - 1, tile_width^2), tile_width) + 1
     ty3 = rem(rem(ty - 1, tile_width^2), tile_width) + 1
@@ -1005,7 +1006,7 @@ function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split,
 
             # TODO: Remove shared memory for `fstar` and use local memory
 
-            # Initialize `fstar` side columes with zeros (1: left)
+            # Initialize `fstar` side columns with zeros (1: left)
             shmem_fstar1[tx, 1, ty2, ty3, 1] = zero(eltype(du))
             shmem_fstar1[tx, tile_width + 1, ty2, ty3, 1] = zero(eltype(du))
             shmem_fstar2[tx, ty1, 1, ty3, 1] = zero(eltype(du))
@@ -1013,7 +1014,7 @@ function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split,
             shmem_fstar3[tx, ty1, ty2, 1, 1] = zero(eltype(du))
             shmem_fstar3[tx, ty1, ty2, tile_width + 1, 1] = zero(eltype(du))
 
-            # Initialize `fstar` side columes with zeros (2: right)
+            # Initialize `fstar` side columns with zeros (2: right)
             shmem_fstar1[tx, 1, ty2, ty3, 2] = zero(eltype(du))
             shmem_fstar1[tx, tile_width + 1, ty2, ty3, 2] = zero(eltype(du))
             shmem_fstar2[tx, ty1, 1, ty3, 2] = zero(eltype(du))
@@ -1131,9 +1132,9 @@ function prolong_interfaces_kernel!(interfaces_u, u, neighbor_ids, orientations,
         j3 = rem(rem(j - 1, u2^2), u2) + 1
 
         @inbounds begin
-            orientation = orientations[k]
-            left_element = neighbor_ids[1, k]
-            right_element = neighbor_ids[2, k]
+            orientation = ldg_nc(orientations, k)
+            left_element = ldg_nc(neighbor_ids, 1, k)
+            right_element = ldg_nc(neighbor_ids, 2, k)
 
             interfaces_u[1, j1, j2, j3, k] = u[j1,
                                                isequal(orientation, 1) * u2 + isequal(orientation, 2) * j2 + isequal(orientation, 3) * j2,
@@ -1161,7 +1162,7 @@ function surface_flux_kernel!(surface_flux_arr, interfaces_u, orientations,
     if (j1 <= size(surface_flux_arr, 2) && j2 <= size(surface_flux_arr, 3) &&
         k <= size(surface_flux_arr, 4))
         u_ll, u_rr = get_surface_node_vars(interfaces_u, equations, j1, j2, k)
-        @inbounds orientation = orientations[k]
+        @inbounds orientation = ldg_nc(orientations, k)
 
         surface_flux_node = surface_flux(u_ll, u_rr, orientation, equations)
 
@@ -1184,7 +1185,7 @@ function surface_noncons_flux_kernel!(surface_flux_arr, noncons_left_arr, noncon
     if (j1 <= size(surface_flux_arr, 2) && j2 <= size(surface_flux_arr, 3) &&
         k <= size(surface_flux_arr, 4))
         u_ll, u_rr = get_surface_node_vars(interfaces_u, equations, j1, j2, k)
-        @inbounds orientation = orientations[k]
+        @inbounds orientation = ldg_nc(orientations, k)
 
         surface_flux_node = surface_flux(u_ll, u_rr, orientation, equations)
         noncons_left_node = nonconservative_flux(u_ll, u_rr, orientation, equations)
@@ -1215,11 +1216,11 @@ function interface_flux_kernel!(surface_flux_values, surface_flux_arr, neighbor_
         j2 = rem(j - 1, size(surface_flux_arr, 2)) + 1
 
         @inbounds begin
-            left_id = neighbor_ids[1, k]
-            right_id = neighbor_ids[2, k]
+            left_id = ldg_nc(neighbor_ids, 1, k)
+            right_id = ldg_nc(neighbor_ids, 2, k)
 
-            left_direction = 2 * orientations[k]
-            right_direction = 2 * orientations[k] - 1
+            left_direction = 2 * ldg_nc(orientations, k)
+            right_direction = 2 * ldg_nc(orientations, k) - 1
 
             surface_flux_values[i, j1, j2, left_direction, left_id] = surface_flux_arr[i, j1, j2, k]
             surface_flux_values[i, j1, j2, right_direction, right_id] = surface_flux_arr[i, j1, j2, k]
@@ -1243,11 +1244,11 @@ function interface_flux_kernel!(surface_flux_values, surface_flux_arr, noncons_l
         j2 = rem(j - 1, size(surface_flux_arr, 2)) + 1
 
         @inbounds begin
-            left_id = neighbor_ids[1, k]
-            right_id = neighbor_ids[2, k]
+            left_id = ldg_nc(neighbor_ids, 1, k)
+            right_id = ldg_nc(neighbor_ids, 2, k)
 
-            left_direction = 2 * orientations[k]
-            right_direction = 2 * orientations[k] - 1
+            left_direction = 2 * ldg_nc(orientations, k)
+            right_direction = 2 * ldg_nc(orientations, k) - 1
 
             surface_flux_values[i, j1, j2, left_direction, left_id] = surface_flux_arr[i, j1, j2, k] +
                                                                       0.5f0 *
@@ -1275,9 +1276,9 @@ function prolong_boundaries_kernel!(boundaries_u, u, neighbor_ids, neighbor_side
         j3 = rem(rem(j - 1, u2^2), u2) + 1
 
         @inbounds begin
-            element = neighbor_ids[k]
-            side = neighbor_sides[k]
-            orientation = orientations[k]
+            element = ldg_nc(neighbor_ids, k)
+            side = ldg_nc(neighbor_sides, k)
+            orientation = ldg_nc(orientations, k)
 
             boundaries_u[1, j1, j2, j3, k] = u[j1,
                                                isequal(orientation, 1) * u2 + isequal(orientation, 2) * j2 + isequal(orientation, 3) * j2,
@@ -1313,9 +1314,9 @@ function boundary_flux_kernel!(surface_flux_values, boundaries_u, node_coordinat
                         (indices_arr[3] <= boundary) + (indices_arr[4] <= boundary) +
                         (indices_arr[5] <= boundary) + (indices_arr[6] <= boundary)
 
-            neighbor = neighbor_ids[boundary]
-            side = neighbor_sides[boundary]
-            orientation = orientations[boundary]
+            neighbor = ldg_nc(neighbor_ids, boundary)
+            side = ldg_nc(neighbor_sides, boundary)
+            orientation = ldg_nc(orientations, boundary)
         end
 
         u_ll, u_rr = get_surface_node_vars(boundaries_u, equations, j1, j2, boundary)
@@ -1366,321 +1367,134 @@ function prolong_mortars_small2small_kernel!(u_upper_left, u_upper_right, u_lowe
     k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
 
     if (i <= size(u_upper_left, 2) && j <= size(u_upper_left, 3)^2 && k <= size(u_upper_left, 5))
-        u2 = size(u, 2) # size(u_upper_left, 3) == size(u, 2)
+        u2 = size(u, 2) # same as size(u, 2)
 
         j1 = div(j - 1, u2) + 1
         j2 = rem(j - 1, u2) + 1
 
         @inbounds begin
-            large_side = large_sides[k]
-            orientation = orientations[k]
+            large_side = ldg_nc(large_sides, k)
+            orientation = ldg_nc(orientations, k)
 
-            lower_left_element = neighbor_ids[1, k]
-            lower_right_element = neighbor_ids[2, k]
-            upper_left_element = neighbor_ids[3, k]
-            upper_right_element = neighbor_ids[4, k]
+            lower_left_element = ldg_nc(neighbor_ids, 1, k)
+            lower_right_element = ldg_nc(neighbor_ids, 2, k)
+            upper_left_element = ldg_nc(neighbor_ids, 3, k)
+            upper_right_element = ldg_nc(neighbor_ids, 4, k)
 
-            u_upper_left[2, i, j1, j2, k] = u[i,
-                                              isequal(orientation, 1) + isequal(orientation, 2) * j1 + isequal(orientation, 3) * j1,
-                                              isequal(orientation, 1) * j1 + isequal(orientation, 2) + isequal(orientation, 3) * j2,
-                                              isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3),
-                                              upper_left_element] * (2 - large_side)
+            # Short index representation on large_side = 1
+            idx1 = isequal(orientation, 1) + isequal(orientation, 2) * j1 + isequal(orientation, 3) * j1
+            idx2 = isequal(orientation, 1) * j1 + isequal(orientation, 2) + isequal(orientation, 3) * j2
+            idx3 = isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3)
 
-            u_upper_right[2, i, j1, j2, k] = u[i,
-                                               isequal(orientation, 1) + isequal(orientation, 2) * j1 + isequal(orientation, 3) * j1,
-                                               isequal(orientation, 1) * j1 + isequal(orientation, 2) + isequal(orientation, 3) * j2,
-                                               isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3),
-                                               upper_right_element] * (2 - large_side)
+            # Short index representation on large_side = 2
+            idx4 = isequal(orientation, 1) * u2 + isequal(orientation, 2) * j1 + isequal(orientation, 3) * j1
+            idx5 = isequal(orientation, 1) * j1 + isequal(orientation, 2) * u2 + isequal(orientation, 3) * j2
+            idx6 = isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3) * u2
 
-            u_lower_left[2, i, j1, j2, k] = u[i,
-                                              isequal(orientation, 1) + isequal(orientation, 2) * j1 + isequal(orientation, 3) * j1,
-                                              isequal(orientation, 1) * j1 + isequal(orientation, 2) + isequal(orientation, 3) * j2,
-                                              isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3),
-                                              lower_left_element] * (2 - large_side)
+            u_upper_left[2, i, j1, j2, k] = u[i, idx1, idx2, idx3, upper_left_element] * (2 - large_side)
+            u_upper_right[2, i, j1, j2, k] = u[i, idx1, idx2, idx3, upper_right_element] * (2 - large_side)
+            u_lower_left[2, i, j1, j2, k] = u[i, idx1, idx2, idx3, lower_left_element] * (2 - large_side)
+            u_lower_right[2, i, j1, j2, k] = u[i, idx1, idx2, idx3, lower_right_element] * (2 - large_side)
 
-            u_lower_right[2, i, j1, j2, k] = u[i,
-                                               isequal(orientation, 1) + isequal(orientation, 2) * j1 + isequal(orientation, 3) * j1,
-                                               isequal(orientation, 1) * j1 + isequal(orientation, 2) + isequal(orientation, 3) * j2,
-                                               isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3),
-                                               lower_right_element] * (2 - large_side)
-
-            u_upper_left[1, i, j1, j2, k] = u[i,
-                                              isequal(orientation, 1) * u2 + isequal(orientation, 2) * j1 + isequal(orientation, 3) * j1,
-                                              isequal(orientation, 1) * j1 + isequal(orientation, 2) * u2 + isequal(orientation, 3) * j2,
-                                              isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3) * u2,
-                                              upper_left_element] * (large_side - 1)
-
-            u_upper_right[1, i, j1, j2, k] = u[i,
-                                               isequal(orientation, 1) * u2 + isequal(orientation, 2) * j1 + isequal(orientation, 3) * j1,
-                                               isequal(orientation, 1) * j1 + isequal(orientation, 2) * u2 + isequal(orientation, 3) * j2,
-                                               isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3) * u2,
-                                               upper_right_element] * (large_side - 1)
-
-            u_lower_left[1, i, j1, j2, k] = u[i,
-                                              isequal(orientation, 1) * u2 + isequal(orientation, 2) * j1 + isequal(orientation, 3) * j1,
-                                              isequal(orientation, 1) * j1 + isequal(orientation, 2) * u2 + isequal(orientation, 3) * j2,
-                                              isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3) * u2,
-                                              lower_left_element] * (large_side - 1)
-
-            u_lower_right[1, i, j1, j2, k] = u[i,
-                                               isequal(orientation, 1) * u2 + isequal(orientation, 2) * j1 + isequal(orientation, 3) * j1,
-                                               isequal(orientation, 1) * j1 + isequal(orientation, 2) * u2 + isequal(orientation, 3) * j2,
-                                               isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3) * u2,
-                                               lower_right_element] * (large_side - 1)
+            u_upper_left[1, i, j1, j2, k] = u[i, idx4, idx5, idx6, upper_left_element] * (large_side - 1)
+            u_upper_right[1, i, j1, j2, k] = u[i, idx4, idx5, idx6, upper_right_element] * (large_side - 1)
+            u_lower_left[1, i, j1, j2, k] = u[i, idx4, idx5, idx6, lower_left_element] * (large_side - 1)
+            u_lower_right[1, i, j1, j2, k] = u[i, idx4, idx5, idx6, lower_right_element] * (large_side - 1)
         end
     end
 
     return nothing
 end
 
-# # Kernel for interpolating data large to small on mortars - step 1
-# function prolong_mortars_large2small_kernel!(tmp_upper_left, tmp_upper_right, tmp_lower_left,
-#                                              tmp_lower_right, u, forward_upper,
-#                                              forward_lower, neighbor_ids, large_sides, orientations)
-#     i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
-#     j = (blockIdx().y - 1) * blockDim().y + threadIdx().y
-#     k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
-
-#     if (i <= size(tmp_upper_left, 2) && j <= size(tmp_upper_left, 3)^2 &&
-#         k <= size(tmp_upper_left, 5))
-#         u2 = size(tmp_upper_left, 3) # size(tmp_upper_left, 3) == size(u, 2)
-
-#         j1 = div(j - 1, u2) + 1
-#         j2 = rem(j - 1, u2) + 1
-
-#         large_side = large_sides[k]
-#         orientation = orientations[k]
-#         large_element = neighbor_ids[5, k]
-
-#         leftright = large_side
-
-#         @inbounds begin
-#             for j1j1 in axes(forward_lower, 2)
-#                 tmp_upper_left[leftright, i, j1, j2, k] += forward_lower[j1, j1j1] *
-#                                                            u[i,
-#                                                              isequal(orientation, 1) * u2 + isequal(orientation, 2) * j1j1 + isequal(orientation, 3) * j1j1,
-#                                                              isequal(orientation, 1) * j1j1 + isequal(orientation, 2) * u2 + isequal(orientation, 3) * j2,
-#                                                              isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3) * u2,
-#                                                              large_element] * (2 - large_side)
-
-#                 tmp_upper_right[leftright, i, j1, j2, k] += forward_upper[j1, j1j1] *
-#                                                             u[i,
-#                                                               isequal(orientation, 1) * u2 + isequal(orientation, 2) * j1j1 + isequal(orientation, 3) * j1j1,
-#                                                               isequal(orientation, 1) * j1j1 + isequal(orientation, 2) * u2 + isequal(orientation, 3) * j2,
-#                                                               isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3) * u2,
-#                                                               large_element] * (2 - large_side)
-
-#                 tmp_lower_left[leftright, i, j1, j2, k] += forward_lower[j1, j1j1] *
-#                                                            u[i,
-#                                                              isequal(orientation, 1) * u2 + isequal(orientation, 2) * j1j1 + isequal(orientation, 3) * j1j1,
-#                                                              isequal(orientation, 1) * j1j1 + isequal(orientation, 2) * u2 + isequal(orientation, 3) * j2,
-#                                                              isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3) * u2,
-#                                                              large_element] * (2 - large_side)
-
-#                 tmp_lower_right[leftright, i, j1, j2, k] += forward_upper[j1, j1j1] *
-#                                                             u[i,
-#                                                               isequal(orientation, 1) * u2 + isequal(orientation, 2) * j1j1 + isequal(orientation, 3) * j1j1,
-#                                                               isequal(orientation, 1) * j1j1 + isequal(orientation, 2) * u2 + isequal(orientation, 3) * j2,
-#                                                               isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3) * u2,
-#                                                               large_element] * (2 - large_side)
-#             end
-
-#             for j1j1 in axes(forward_lower, 2)
-#                 tmp_upper_left[leftright, i, j1, j2, k] += forward_lower[j1, j1j1] *
-#                                                            u[i,
-#                                                              isequal(orientation, 1) + isequal(orientation, 2) * j1j1 + isequal(orientation, 3) * j1j1,
-#                                                              isequal(orientation, 1) * j1j1 + isequal(orientation, 2) + isequal(orientation, 3) * j2,
-#                                                              isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3),
-#                                                              large_element] * (large_side - 1)
-
-#                 tmp_upper_right[leftright, i, j1, j2, k] += forward_upper[j1, j1j1] *
-#                                                             u[i,
-#                                                               isequal(orientation, 1) + isequal(orientation, 2) * j1j1 + isequal(orientation, 3) * j1j1,
-#                                                               isequal(orientation, 1) * j1j1 + isequal(orientation, 2) + isequal(orientation, 3) * j2,
-#                                                               isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3),
-#                                                               large_element] * (large_side - 1)
-
-#                 tmp_lower_left[leftright, i, j1, j2, k] += forward_lower[j1, j1j1] *
-#                                                            u[i,
-#                                                              isequal(orientation, 1) + isequal(orientation, 2) * j1j1 + isequal(orientation, 3) * j1j1,
-#                                                              isequal(orientation, 1) * j1j1 + isequal(orientation, 2) + isequal(orientation, 3) * j2,
-#                                                              isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3),
-#                                                              large_element] * (large_side - 1)
-
-#                 tmp_lower_right[leftright, i, j1, j2, k] += forward_upper[j1, j1j1] *
-#                                                             u[i,
-#                                                               isequal(orientation, 1) + isequal(orientation, 2) * j1j1 + isequal(orientation, 3) * j1j1,
-#                                                               isequal(orientation, 1) * j1j1 + isequal(orientation, 2) + isequal(orientation, 3) * j2,
-#                                                               isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3),
-#                                                               large_element] * (large_side - 1)
-#             end
-#         end
-#     end
-
-#     return nothing
-# end
-
-# # Kernel for interpolating data large to small on mortars - step 2
-# function prolong_mortars_large2small_kernel!(u_upper_left, u_upper_right, u_lower_left,
-#                                              u_lower_right, tmp_upper_left, tmp_upper_right,
-#                                              tmp_lower_left, tmp_lower_right, forward_upper,
-#                                              forward_lower, large_sides)
-#     i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
-#     j = (blockIdx().y - 1) * blockDim().y + threadIdx().y
-#     k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
-
-#     if (i <= size(u_upper_left, 2) && j <= size(u_upper_left, 3)^2 &&
-#         k <= size(u_upper_left, 5))
-#         u2 = size(u_upper_left, 3) # size(u_upper_left, 3) == size(u, 2)
-
-#         j1 = div(j - 1, u2) + 1
-#         j2 = rem(j - 1, u2) + 1
-
-#         leftright = large_sides[k]
-
-#         @inbounds begin
-#             for j2j2 in axes(forward_upper, 2)
-#                 u_upper_left[leftright, i, j1, j2, k] += forward_upper[j2, j2j2] *
-#                                                          tmp_upper_left[leftright, i, j1, j2j2, k]
-
-#                 u_upper_right[leftright, i, j1, j2, k] += forward_upper[j2, j2j2] *
-#                                                           tmp_upper_right[leftright, i, j1, j2j2, k]
-
-#                 u_lower_left[leftright, i, j1, j2, k] += forward_lower[j2, j2j2] *
-#                                                          tmp_lower_left[leftright, i, j1, j2j2, k]
-
-#                 u_lower_right[leftright, i, j1, j2, k] += forward_lower[j2, j2j2] *
-#                                                           tmp_lower_right[leftright, i, j1, j2j2, k]
-#             end
-#         end
-#     end
-
-#     return nothing
-# end
-
-# Kernel for interpolating data large to small on mortars (optimized)
-function prolong_mortars_large2small_kernel!(u_upper_left, u_upper_right, u_lower_left, u_lower_right,
-                                             tmp_upper_left, tmp_upper_right, tmp_lower_left, tmp_lower_right,
-                                             u, forward_upper, forward_lower, neighbor_ids, large_sides,
-                                             orientations)
+# Kernel for interpolating data large to small on mortars - step 1
+function prolong_mortars_large2small_kernel!(tmp_upper_left, tmp_upper_right, tmp_lower_left,
+                                             tmp_lower_right, u, forward_upper, forward_lower,
+                                             neighbor_ids, large_sides, orientations)
     i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
     j = (blockIdx().y - 1) * blockDim().y + threadIdx().y
     k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
 
-    # Loop stride for each dimension
-    stride_x = gridDim().x * blockDim().x
-    stride_y = gridDim().y * blockDim().y
-    stride_z = gridDim().z * blockDim().z
+    if (i <= size(tmp_upper_left, 2) && j <= size(tmp_upper_left, 3)^2 && k <= size(tmp_upper_left, 5))
+        u2 = size(tmp_upper_left, 3) # same as size(u, 2)
 
-    # Cooperative kernel needs stride loops to handle the constrained launch size
-    while i <= size(tmp_upper_left, 2)
-        while j <= size(tmp_upper_left, 3)^2
-            while k <= size(tmp_upper_left, 5)
-                u2 = size(tmp_upper_left, 3) # size(tmp_upper_left, 3) == size(u, 2)
+        j1 = div(j - 1, u2) + 1
+        j2 = rem(j - 1, u2) + 1
 
-                j1 = div(j - 1, u2) + 1
-                j2 = rem(j - 1, u2) + 1
-
-                @inbounds begin
-                    large_side = large_sides[k]
-                    orientation = orientations[k]
-                    large_element = neighbor_ids[5, k]
-                end
-
-                leftright = large_side
-
-                for j1j1 in axes(forward_lower, 2)
-                    @inbounds begin
-                        tmp_upper_left[leftright, i, j1, j2, k] += forward_lower[j1, j1j1] *
-                                                                   u[i,
-                                                                     isequal(orientation, 1) * u2 + isequal(orientation, 2) * j1j1 + isequal(orientation, 3) * j1j1,
-                                                                     isequal(orientation, 1) * j1j1 + isequal(orientation, 2) * u2 + isequal(orientation, 3) * j2,
-                                                                     isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3) * u2,
-                                                                     large_element] * (2 - large_side)
-
-                        tmp_upper_right[leftright, i, j1, j2, k] += forward_upper[j1, j1j1] *
-                                                                    u[i,
-                                                                      isequal(orientation, 1) * u2 + isequal(orientation, 2) * j1j1 + isequal(orientation, 3) * j1j1,
-                                                                      isequal(orientation, 1) * j1j1 + isequal(orientation, 2) * u2 + isequal(orientation, 3) * j2,
-                                                                      isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3) * u2,
-                                                                      large_element] * (2 - large_side)
-
-                        tmp_lower_left[leftright, i, j1, j2, k] += forward_lower[j1, j1j1] *
-                                                                   u[i,
-                                                                     isequal(orientation, 1) * u2 + isequal(orientation, 2) * j1j1 + isequal(orientation, 3) * j1j1,
-                                                                     isequal(orientation, 1) * j1j1 + isequal(orientation, 2) * u2 + isequal(orientation, 3) * j2,
-                                                                     isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3) * u2,
-                                                                     large_element] * (2 - large_side)
-
-                        tmp_lower_right[leftright, i, j1, j2, k] += forward_upper[j1, j1j1] *
-                                                                    u[i,
-                                                                      isequal(orientation, 1) * u2 + isequal(orientation, 2) * j1j1 + isequal(orientation, 3) * j1j1,
-                                                                      isequal(orientation, 1) * j1j1 + isequal(orientation, 2) * u2 + isequal(orientation, 3) * j2,
-                                                                      isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3) * u2,
-                                                                      large_element] * (2 - large_side)
-                    end
-                end
-
-                for j1j1 in axes(forward_lower, 2)
-                    @inbounds begin
-                        tmp_upper_left[leftright, i, j1, j2, k] += forward_lower[j1, j1j1] *
-                                                                   u[i,
-                                                                     isequal(orientation, 1) + isequal(orientation, 2) * j1j1 + isequal(orientation, 3) * j1j1,
-                                                                     isequal(orientation, 1) * j1j1 + isequal(orientation, 2) + isequal(orientation, 3) * j2,
-                                                                     isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation,
-                                                                                                                                           3),
-                                                                     large_element] * (large_side - 1)
-
-                        tmp_upper_right[leftright, i, j1, j2, k] += forward_upper[j1, j1j1] *
-                                                                    u[i,
-                                                                      isequal(orientation, 1) + isequal(orientation, 2) * j1j1 + isequal(orientation, 3) * j1j1,
-                                                                      isequal(orientation, 1) * j1j1 + isequal(orientation, 2) + isequal(orientation, 3) * j2,
-                                                                      isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation,
-                                                                                                                                            3),
-                                                                      large_element] * (large_side - 1)
-
-                        tmp_lower_left[leftright, i, j1, j2, k] += forward_lower[j1, j1j1] *
-                                                                   u[i,
-                                                                     isequal(orientation, 1) + isequal(orientation, 2) * j1j1 + isequal(orientation, 3) * j1j1,
-                                                                     isequal(orientation, 1) * j1j1 + isequal(orientation, 2) + isequal(orientation, 3) * j2,
-                                                                     isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation,
-                                                                                                                                           3),
-                                                                     large_element] * (large_side - 1)
-
-                        tmp_lower_right[leftright, i, j1, j2, k] += forward_upper[j1, j1j1] *
-                                                                    u[i,
-                                                                      isequal(orientation, 1) + isequal(orientation, 2) * j1j1 + isequal(orientation, 3) * j1j1,
-                                                                      isequal(orientation, 1) * j1j1 + isequal(orientation, 2) + isequal(orientation, 3) * j2,
-                                                                      isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation,
-                                                                                                                                            3),
-                                                                      large_element] * (large_side - 1)
-                    end
-                end
-
-                # Grid scope synchronization
-                grid = CG.this_grid()
-                CG.sync(grid)
-
-                for j2j2 in axes(forward_upper, 2)
-                    @inbounds begin
-                        u_upper_left[leftright, i, j1, j2, k] += forward_upper[j2, j2j2] *
-                                                                 tmp_upper_left[leftright, i, j1, j2j2, k]
-
-                        u_upper_right[leftright, i, j1, j2, k] += forward_upper[j2, j2j2] *
-                                                                  tmp_upper_right[leftright, i, j1, j2j2, k]
-
-                        u_lower_left[leftright, i, j1, j2, k] += forward_lower[j2, j2j2] *
-                                                                 tmp_lower_left[leftright, i, j1, j2j2, k]
-
-                        u_lower_right[leftright, i, j1, j2, k] += forward_lower[j2, j2j2] *
-                                                                  tmp_lower_right[leftright, i, j1, j2j2, k]
-                    end
-                end
-                k += stride_z
-            end
-            j += stride_y
+        @inbounds begin
+            large_side = ldg_nc(large_sides, k)
+            orientation = ldg_nc(orientations, k)
+            large_element = ldg_nc(neighbor_ids, 5, k)
         end
-        i += stride_x
+
+        leftright = large_side
+
+        for j1j1 in axes(forward_lower, 2)
+            # Short index representation on large_side = 1
+            idx1 = isequal(orientation, 1) * u2 + isequal(orientation, 2) * j1j1 + isequal(orientation, 3) * j1j1
+            idx2 = isequal(orientation, 1) * j1j1 + isequal(orientation, 2) * u2 + isequal(orientation, 3) * j2
+            idx3 = isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3) * u2
+
+            # Short index representation on large_side = 2
+            idx4 = isequal(orientation, 1) + isequal(orientation, 2) * j1j1 + isequal(orientation, 3) * j1j1
+            idx5 = isequal(orientation, 1) * j1j1 + isequal(orientation, 2) + isequal(orientation, 3) * j2
+            idx6 = isequal(orientation, 1) * j2 + isequal(orientation, 2) * j2 + isequal(orientation, 3)
+
+            @inbounds begin
+                tmp_upper_left[leftright, i, j1, j2, k] += forward_lower[j1, j1j1] *
+                                                           (u[i, idx1, idx2, idx3, large_element] * (2 - large_side) +
+                                                            u[i, idx4, idx5, idx6, large_element] * (large_side - 1))
+
+                tmp_upper_right[leftright, i, j1, j2, k] += forward_upper[j1, j1j1] *
+                                                            (u[i, idx1, idx2, idx3, large_element] * (2 - large_side) +
+                                                             u[i, idx4, idx5, idx6, large_element] * (large_side - 1))
+
+                tmp_lower_left[leftright, i, j1, j2, k] += forward_lower[j1, j1j1] *
+                                                           (u[i, idx1, idx2, idx3, large_element] * (2 - large_side) +
+                                                            u[i, idx4, idx5, idx6, large_element] * (large_side - 1))
+
+                tmp_lower_right[leftright, i, j1, j2, k] += forward_upper[j1, j1j1] *
+                                                            (u[i, idx1, idx2, idx3, large_element] * (2 - large_side) +
+                                                             u[i, idx4, idx5, idx6, large_element] * (large_side - 1))
+            end
+        end
+    end
+
+    return nothing
+end
+
+# Kernel for interpolating data large to small on mortars - step 2
+function prolong_mortars_large2small_kernel!(u_upper_left, u_upper_right, u_lower_left,
+                                             u_lower_right, tmp_upper_left, tmp_upper_right,
+                                             tmp_lower_left, tmp_lower_right, forward_upper,
+                                             forward_lower, large_sides)
+    i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
+    j = (blockIdx().y - 1) * blockDim().y + threadIdx().y
+    k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
+
+    if (i <= size(u_upper_left, 2) && j <= size(u_upper_left, 3)^2 &&
+        k <= size(u_upper_left, 5))
+        u2 = size(u_upper_left, 3) # size(u_upper_left, 3) == size(u, 2)
+
+        j1 = div(j - 1, u2) + 1
+        j2 = rem(j - 1, u2) + 1
+
+        @inbounds leftright = ldg_nc(large_sides, k)
+
+        for j2j2 in axes(forward_upper, 2)
+            @inbounds begin
+                u_upper_left[leftright, i, j1, j2, k] += forward_upper[j2, j2j2] *
+                                                         tmp_upper_left[leftright, i, j1, j2j2, k]
+
+                u_upper_right[leftright, i, j1, j2, k] += forward_upper[j2, j2j2] *
+                                                          tmp_upper_right[leftright, i, j1, j2j2, k]
+
+                u_lower_left[leftright, i, j1, j2, k] += forward_lower[j2, j2j2] *
+                                                         tmp_lower_left[leftright, i, j1, j2j2, k]
+
+                u_lower_right[leftright, i, j1, j2, k] += forward_lower[j2, j2j2] *
+                                                          tmp_lower_right[leftright, i, j1, j2j2, k]
+            end
+        end
     end
 
     return nothing
@@ -1703,7 +1517,7 @@ function mortar_flux_kernel!(fstar_primary_upper_left, fstar_primary_upper_right
         u_lower_left_ll, u_lower_left_rr = get_surface_node_vars(u_lower_left, equations, i, j, k)
         u_lower_right_ll, u_lower_right_rr = get_surface_node_vars(u_lower_right, equations, i, j, k)
 
-        @inbounds orientation = orientations[k]
+        @inbounds orientation = ldg_nc(orientations, k)
 
         flux_upper_left_node = surface_flux(u_upper_left_ll, u_upper_left_rr, orientation,
                                             equations)
@@ -1753,8 +1567,8 @@ function mortar_flux_kernel!(fstar_primary_upper_left, fstar_primary_upper_right
         u_lower_right_ll, u_lower_right_rr = get_surface_node_vars(u_lower_right, equations, i, j, k)
 
         @inbounds begin
-            orientation = orientations[k]
-            large_side = large_sides[k]
+            orientation = ldg_nc(orientations, k)
+            large_side = ldg_nc(large_sides, k)
         end
 
         flux_upper_left_node = surface_flux(u_upper_left_ll, u_upper_left_rr, orientation,
@@ -1794,21 +1608,23 @@ function mortar_flux_kernel!(fstar_primary_upper_left, fstar_primary_upper_right
         u_lower_right1 = (2 - large_side) * u_lower_right_ll + (large_side - 1) * u_lower_right_rr
         u_lower_right2 = (large_side - 1) * u_lower_right_ll + (2 - large_side) * u_lower_right_rr
 
-        noncons_flux_primary_upper_left = nonconservative_flux(u_upper_left1, u_upper_left2,
+        # Nonconservative fluxes take the receiving element's state first.
+        # Primary fluxes go to the small elements; secondary fluxes to the large element.
+        noncons_flux_primary_upper_left = nonconservative_flux(u_upper_left2, u_upper_left1,
                                                                orientation, equations)
-        noncons_flux_primary_upper_right = nonconservative_flux(u_upper_right1, u_upper_right2,
+        noncons_flux_primary_upper_right = nonconservative_flux(u_upper_right2, u_upper_right1,
                                                                 orientation, equations)
-        noncons_flux_primary_lower_left = nonconservative_flux(u_lower_left1, u_lower_left2,
+        noncons_flux_primary_lower_left = nonconservative_flux(u_lower_left2, u_lower_left1,
                                                                orientation, equations)
-        noncons_flux_primary_lower_right = nonconservative_flux(u_lower_right1, u_lower_right2,
+        noncons_flux_primary_lower_right = nonconservative_flux(u_lower_right2, u_lower_right1,
                                                                 orientation, equations)
-        noncons_flux_secondary_upper_left = nonconservative_flux(u_upper_left2, u_upper_left1,
+        noncons_flux_secondary_upper_left = nonconservative_flux(u_upper_left1, u_upper_left2,
                                                                  orientation, equations)
-        noncons_flux_secondary_upper_right = nonconservative_flux(u_upper_right2, u_upper_right1,
+        noncons_flux_secondary_upper_right = nonconservative_flux(u_upper_right1, u_upper_right2,
                                                                   orientation, equations)
-        noncons_flux_secondary_lower_left = nonconservative_flux(u_lower_left2, u_lower_left1,
+        noncons_flux_secondary_lower_left = nonconservative_flux(u_lower_left1, u_lower_left2,
                                                                  orientation, equations)
-        noncons_flux_secondary_lower_right = nonconservative_flux(u_lower_right2, u_lower_right1,
+        noncons_flux_secondary_lower_right = nonconservative_flux(u_lower_right1, u_lower_right2,
                                                                   orientation, equations)
 
         for ii in axes(fstar_primary_upper_left, 1)
@@ -1831,129 +1647,9 @@ function mortar_flux_kernel!(fstar_primary_upper_left, fstar_primary_upper_right
     return nothing
 end
 
-# # Kernel for copying mortar fluxes small to small and small to large - step 1
-# function mortar_flux_copy_to_kernel!(surface_flux_values, tmp_upper_left, tmp_upper_right,
-#                                      tmp_lower_left, tmp_lower_right,
-#                                      fstar_primary_upper_left, fstar_primary_upper_right,
-#                                      fstar_primary_lower_left, fstar_primary_lower_right,
-#                                      fstar_secondary_upper_left, fstar_secondary_upper_right,
-#                                      fstar_secondary_lower_left, fstar_secondary_lower_right,
-#                                      reverse_upper, reverse_lower, neighbor_ids, large_sides,
-#                                      orientations)
-#     i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
-#     j = (blockIdx().y - 1) * blockDim().y + threadIdx().y
-#     k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
-
-#     if (i <= size(surface_flux_values, 1) && j <= size(surface_flux_values, 2)^2 &&
-#         k <= length(orientations))
-#         j1 = div(j - 1, size(surface_flux_values, 2)) + 1
-#         j2 = rem(j - 1, size(surface_flux_values, 2)) + 1
-
-#         lower_left_element = neighbor_ids[1, k]
-#         lower_right_element = neighbor_ids[2, k]
-#         upper_left_element = neighbor_ids[3, k]
-#         upper_right_element = neighbor_ids[4, k]
-#         large_element = neighbor_ids[5, k]
-
-#         large_side = large_sides[k]
-#         orientation = orientations[k]
-
-#         # Use simple math expression to enhance the performance (against control flow), 
-#         # it is equivalent to, `isequal(large_side, 1) * isequal(orientation, 1) * 1 +
-#         #                       isequal(large_side, 1) * isequal(orientation, 2) * 3 +
-#         #                       isequal(large_side, 1) * isequal(orientation, 3) * 5 +
-#         #                       isequal(large_side, 2) * isequal(orientation, 1) * 2 +
-#         #                       isequal(large_side, 2) * isequal(orientation, 2) * 4 +
-#         #                       isequal(large_side, 2) * isequal(orientation, 3) * 6`.
-#         # Please also check the original code in Trixi.jl when you modify this code.
-#         direction = 2 * orientation + large_side - 2
-
-#         surface_flux_values[i, j1, j2, direction, upper_left_element] = fstar_primary_upper_left[i, j1, j2, k]
-#         surface_flux_values[i, j1, j2, direction, upper_right_element] = fstar_primary_upper_right[i, j1, j2, k]
-#         surface_flux_values[i, j1, j2, direction, lower_left_element] = fstar_primary_lower_left[i, j1, j2, k]
-#         surface_flux_values[i, j1, j2, direction, lower_right_element] = fstar_primary_lower_right[i, j1, j2, k]
-
-#         # Use simple math expression to enhance the performance (against control flow), 
-#         # it is equivalent to, `isequal(large_side, 1) * isequal(orientation, 1) * 2 +
-#         #                       isequal(large_side, 1) * isequal(orientation, 2) * 4 +
-#         #                       isequal(large_side, 1) * isequal(orientation, 3) * 6 +
-#         #                       isequal(large_side, 2) * isequal(orientation, 1) * 1 +
-#         #                       isequal(large_side, 2) * isequal(orientation, 2) * 3 +
-#         #                       isequal(large_side, 2) * isequal(orientation, 3) * 5`.
-#         # Please also check the original code in Trixi.jl when you modify this code.
-#         direction = 2 * orientation - large_side + 1
-
-#         @inbounds begin
-#             for j1j1 in axes(reverse_upper, 2)
-#                 tmp_upper_left[i, j1, j2, direction, large_element] += reverse_lower[j1, j1j1] *
-#                                                                        fstar_secondary_upper_left[i, j1j1, j2, k]
-#                 tmp_upper_right[i, j1, j2, direction, large_element] += reverse_upper[j1, j1j1] *
-#                                                                         fstar_secondary_upper_right[i, j1j1, j2, k]
-#                 tmp_lower_left[i, j1, j2, direction, large_element] += reverse_lower[j1, j1j1] *
-#                                                                        fstar_secondary_lower_left[i, j1j1, j2, k]
-#                 tmp_lower_right[i, j1, j2, direction, large_element] += reverse_upper[j1, j1j1] *
-#                                                                         fstar_secondary_lower_right[i, j1j1, j2, k]
-#             end
-#         end
-#     end
-
-#     return nothing
-# end
-
-# # Kernel for copying mortar fluxes small to small and small to large - step 2
-# function mortar_flux_copy_to_kernel!(surface_flux_values, tmp_surface_flux_values, tmp_upper_left,
-#                                      tmp_upper_right, tmp_lower_left, tmp_lower_right,
-#                                      reverse_upper, reverse_lower, neighbor_ids, large_sides,
-#                                      orientations, equations::AbstractEquations{3})
-#     i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
-#     j = (blockIdx().y - 1) * blockDim().y + threadIdx().y
-#     k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
-
-#     if (i <= size(surface_flux_values, 1) && j <= size(surface_flux_values, 2)^2 &&
-#         k <= length(orientations))
-#         j1 = div(j - 1, size(surface_flux_values, 2)) + 1
-#         j2 = rem(j - 1, size(surface_flux_values, 2)) + 1
-
-#         large_element = neighbor_ids[5, k]
-
-#         large_side = large_sides[k]
-#         orientation = orientations[k]
-
-#         # See step 1 for the explanation of the following expression
-#         direction = 2 * orientation - large_side + 1
-
-#         @inbounds begin
-#             for j2j2 in axes(reverse_lower, 2)
-#                 tmp_surface_flux_values[i, j1, j2, direction, large_element] += reverse_upper[j2, j2j2] *
-#                                                                                 tmp_upper_left[i, j1, j2j2,
-#                                                                                                direction,
-#                                                                                                large_element]
-#                 tmp_surface_flux_values[i, j1, j2, direction, large_element] += reverse_upper[j2, j2j2] *
-#                                                                                 tmp_upper_right[i, j1, j2j2,
-#                                                                                                 direction,
-#                                                                                                 large_element]
-#                 tmp_surface_flux_values[i, j1, j2, direction, large_element] += reverse_lower[j2, j2j2] *
-#                                                                                 tmp_lower_left[i, j1, j2j2,
-#                                                                                                direction,
-#                                                                                                large_element]
-#                 tmp_surface_flux_values[i, j1, j2, direction, large_element] += reverse_lower[j2, j2j2] *
-#                                                                                 tmp_lower_right[i, j1, j2j2,
-#                                                                                                 direction,
-#                                                                                                 large_element]
-#             end
-
-#             surface_flux_values[i, j1, j2, direction, large_element] = tmp_surface_flux_values[i, j1, j2,
-#                                                                                                direction,
-#                                                                                                large_element]
-#         end
-#     end
-
-#     return nothing
-# end
-
-# Kernel for copying mortar fluxes small to small and small to large (optimized)
-function mortar_flux_copy_to_kernel!(surface_flux_values, tmp_surface_flux_values,
-                                     tmp_upper_left, tmp_upper_right, tmp_lower_left, tmp_lower_right,
+# Kernel for copying mortar fluxes small to small and small to large - step 1
+function mortar_flux_copy_to_kernel!(surface_flux_values, tmp_upper_left, tmp_upper_right,
+                                     tmp_lower_left, tmp_lower_right,
                                      fstar_primary_upper_left, fstar_primary_upper_right,
                                      fstar_primary_lower_left, fstar_primary_lower_right,
                                      fstar_secondary_upper_left, fstar_secondary_upper_right,
@@ -1964,107 +1660,120 @@ function mortar_flux_copy_to_kernel!(surface_flux_values, tmp_surface_flux_value
     j = (blockIdx().y - 1) * blockDim().y + threadIdx().y
     k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
 
-    # Loop stride for each dimension
-    stride_x = gridDim().x * blockDim().x
-    stride_y = gridDim().y * blockDim().y
-    stride_z = gridDim().z * blockDim().z
+    if (i <= size(surface_flux_values, 1) && j <= size(surface_flux_values, 2)^2 &&
+        k <= length(orientations))
+        j1 = div(j - 1, size(surface_flux_values, 2)) + 1
+        j2 = rem(j - 1, size(surface_flux_values, 2)) + 1
 
-    # Cooperative kernel needs stride loops to handle the constrained launch size
-    while i <= size(surface_flux_values, 1)
-        while j <= size(surface_flux_values, 2)^2
-            while k <= length(orientations)
-                j1 = div(j - 1, size(surface_flux_values, 2)) + 1
-                j2 = rem(j - 1, size(surface_flux_values, 2)) + 1
+        @inbounds begin
+            lower_left_element = ldg_nc(neighbor_ids, 1, k)
+            lower_right_element = ldg_nc(neighbor_ids, 2, k)
+            upper_left_element = ldg_nc(neighbor_ids, 3, k)
+            upper_right_element = ldg_nc(neighbor_ids, 4, k)
+            large_element = ldg_nc(neighbor_ids, 5, k)
 
-                @inbounds begin
-                    lower_left_element = neighbor_ids[1, k]
-                    lower_right_element = neighbor_ids[2, k]
-                    upper_left_element = neighbor_ids[3, k]
-                    upper_right_element = neighbor_ids[4, k]
-                    large_element = neighbor_ids[5, k]
-
-                    large_side = large_sides[k]
-                    orientation = orientations[k]
-
-                    # Use simple math expression to enhance the performance (against control flow), 
-                    # it is equivalent to, `isequal(large_side, 1) * isequal(orientation, 1) * 1 +
-                    #                       isequal(large_side, 1) * isequal(orientation, 2) * 3 +
-                    #                       isequal(large_side, 1) * isequal(orientation, 3) * 5 +
-                    #                       isequal(large_side, 2) * isequal(orientation, 1) * 2 +
-                    #                       isequal(large_side, 2) * isequal(orientation, 2) * 4 +
-                    #                       isequal(large_side, 2) * isequal(orientation, 3) * 6`.
-                    # Please also check the original code in Trixi.jl when you modify this code.
-                    direction = 2 * orientation + large_side - 2
-
-                    surface_flux_values[i, j1, j2, direction, upper_left_element] = fstar_primary_upper_left[i, j1, j2, k]
-                    surface_flux_values[i, j1, j2, direction, upper_right_element] = fstar_primary_upper_right[i, j1, j2, k]
-                    surface_flux_values[i, j1, j2, direction, lower_left_element] = fstar_primary_lower_left[i, j1, j2, k]
-                    surface_flux_values[i, j1, j2, direction, lower_right_element] = fstar_primary_lower_right[i, j1, j2, k]
-
-                    # Use simple math expression to enhance the performance (against control flow), 
-                    # it is equivalent to, `isequal(large_side, 1) * isequal(orientation, 1) * 2 +
-                    #                       isequal(large_side, 1) * isequal(orientation, 2) * 4 +
-                    #                       isequal(large_side, 1) * isequal(orientation, 3) * 6 +
-                    #                       isequal(large_side, 2) * isequal(orientation, 1) * 1 +
-                    #                       isequal(large_side, 2) * isequal(orientation, 2) * 3 +
-                    #                       isequal(large_side, 2) * isequal(orientation, 3) * 5`.
-                    # Please also check the original code in Trixi.jl when you modify this code.
-                    direction = 2 * orientation - large_side + 1
-                end
-
-                for j1j1 in axes(reverse_upper, 2)
-                    @inbounds begin
-                        tmp_upper_left[i, j1, j2, direction, large_element] += reverse_lower[j1, j1j1] *
-                                                                               fstar_secondary_upper_left[i, j1j1, j2, k]
-                        tmp_upper_right[i, j1, j2, direction, large_element] += reverse_upper[j1, j1j1] *
-                                                                                fstar_secondary_upper_right[i, j1j1, j2, k]
-                        tmp_lower_left[i, j1, j2, direction, large_element] += reverse_lower[j1, j1j1] *
-                                                                               fstar_secondary_lower_left[i, j1j1, j2, k]
-                        tmp_lower_right[i, j1, j2, direction, large_element] += reverse_upper[j1, j1j1] *
-                                                                                fstar_secondary_lower_right[i, j1j1, j2, k]
-                    end
-                end
-
-                # Grid scope synchronization
-                grid = CG.this_grid()
-                CG.sync(grid)
-
-                for j2j2 in axes(reverse_lower, 2)
-                    @inbounds begin
-                        tmp_surface_flux_values[i, j1, j2, direction, large_element] += reverse_upper[j2, j2j2] *
-                                                                                        tmp_upper_left[i, j1, j2j2,
-                                                                                                       direction,
-                                                                                                       large_element]
-                        tmp_surface_flux_values[i, j1, j2, direction, large_element] += reverse_upper[j2, j2j2] *
-                                                                                        tmp_upper_right[i, j1, j2j2,
-                                                                                                        direction,
-                                                                                                        large_element]
-                        tmp_surface_flux_values[i, j1, j2, direction, large_element] += reverse_lower[j2, j2j2] *
-                                                                                        tmp_lower_left[i, j1, j2j2,
-                                                                                                       direction,
-                                                                                                       large_element]
-                        tmp_surface_flux_values[i, j1, j2, direction, large_element] += reverse_lower[j2, j2j2] *
-                                                                                        tmp_lower_right[i, j1, j2j2,
-                                                                                                        direction,
-                                                                                                        large_element]
-                    end
-                end
-
-                @inbounds surface_flux_values[i, j1, j2, direction, large_element] = tmp_surface_flux_values[i, j1, j2,
-                                                                                                             direction,
-                                                                                                             large_element]
-                k += stride_z
-            end
-            j += stride_y
+            large_side = ldg_nc(large_sides, k)
+            orientation = ldg_nc(orientations, k)
         end
-        i += stride_x
+
+        # Use simple math expression to enhance the performance (against control flow), 
+        # it is equivalent to, `isequal(large_side, 1) * isequal(orientation, 1) * 1 +
+        #                       isequal(large_side, 1) * isequal(orientation, 2) * 3 +
+        #                       isequal(large_side, 1) * isequal(orientation, 3) * 5 +
+        #                       isequal(large_side, 2) * isequal(orientation, 1) * 2 +
+        #                       isequal(large_side, 2) * isequal(orientation, 2) * 4 +
+        #                       isequal(large_side, 2) * isequal(orientation, 3) * 6`.
+        # Please also check the original code in Trixi.jl when you modify this code.
+        direction = 2 * orientation + large_side - 2
+
+        @inbounds begin
+            surface_flux_values[i, j1, j2, direction, upper_left_element] = fstar_primary_upper_left[i, j1, j2, k]
+            surface_flux_values[i, j1, j2, direction, upper_right_element] = fstar_primary_upper_right[i, j1, j2, k]
+            surface_flux_values[i, j1, j2, direction, lower_left_element] = fstar_primary_lower_left[i, j1, j2, k]
+            surface_flux_values[i, j1, j2, direction, lower_right_element] = fstar_primary_lower_right[i, j1, j2, k]
+        end
+
+        # Use simple math expression to enhance the performance (against control flow), 
+        # it is equivalent to, `isequal(large_side, 1) * isequal(orientation, 1) * 2 +
+        #                       isequal(large_side, 1) * isequal(orientation, 2) * 4 +
+        #                       isequal(large_side, 1) * isequal(orientation, 3) * 6 +
+        #                       isequal(large_side, 2) * isequal(orientation, 1) * 1 +
+        #                       isequal(large_side, 2) * isequal(orientation, 2) * 3 +
+        #                       isequal(large_side, 2) * isequal(orientation, 3) * 5`.
+        # Please also check the original code in Trixi.jl when you modify this code.
+        direction = 2 * orientation - large_side + 1
+
+        for j1j1 in axes(reverse_upper, 2)
+            @inbounds begin
+                tmp_upper_left[i, j1, j2, direction, large_element] += reverse_lower[j1, j1j1] *
+                                                                       fstar_secondary_upper_left[i, j1j1, j2, k]
+                tmp_upper_right[i, j1, j2, direction, large_element] += reverse_upper[j1, j1j1] *
+                                                                        fstar_secondary_upper_right[i, j1j1, j2, k]
+                tmp_lower_left[i, j1, j2, direction, large_element] += reverse_lower[j1, j1j1] *
+                                                                       fstar_secondary_lower_left[i, j1j1, j2, k]
+                tmp_lower_right[i, j1, j2, direction, large_element] += reverse_upper[j1, j1j1] *
+                                                                        fstar_secondary_lower_right[i, j1j1, j2, k]
+            end
+        end
+    end
+
+    return nothing
+end
+
+# Kernel for copying mortar fluxes small to small and small to large - step 2
+function mortar_flux_copy_to_kernel!(surface_flux_values, tmp_surface_flux_values, tmp_upper_left,
+                                     tmp_upper_right, tmp_lower_left, tmp_lower_right,
+                                     reverse_upper, reverse_lower, neighbor_ids, large_sides,
+                                     orientations, equations::AbstractEquations{3})
+    i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
+    j = (blockIdx().y - 1) * blockDim().y + threadIdx().y
+    k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
+
+    if (i <= size(surface_flux_values, 1) && j <= size(surface_flux_values, 2)^2 &&
+        k <= length(orientations))
+        j1 = div(j - 1, size(surface_flux_values, 2)) + 1
+        j2 = rem(j - 1, size(surface_flux_values, 2)) + 1
+
+        @inbounds begin
+            large_element = ldg_nc(neighbor_ids, 5, k)
+            large_side = ldg_nc(large_sides, k)
+            orientation = ldg_nc(orientations, k)
+        end
+
+        # See step 1 for the explanation of the following expression
+        direction = 2 * orientation - large_side + 1
+
+        for j2j2 in axes(reverse_lower, 2)
+            @inbounds begin
+                tmp_surface_flux_values[i, j1, j2, direction, large_element] += reverse_upper[j2, j2j2] *
+                                                                                tmp_upper_left[i, j1, j2j2,
+                                                                                               direction,
+                                                                                               large_element]
+                tmp_surface_flux_values[i, j1, j2, direction, large_element] += reverse_upper[j2, j2j2] *
+                                                                                tmp_upper_right[i, j1, j2j2,
+                                                                                                direction,
+                                                                                                large_element]
+                tmp_surface_flux_values[i, j1, j2, direction, large_element] += reverse_lower[j2, j2j2] *
+                                                                                tmp_lower_left[i, j1, j2j2,
+                                                                                               direction,
+                                                                                               large_element]
+                tmp_surface_flux_values[i, j1, j2, direction, large_element] += reverse_lower[j2, j2j2] *
+                                                                                tmp_lower_right[i, j1, j2j2,
+                                                                                                direction,
+                                                                                                large_element]
+            end
+        end
+
+        @inbounds surface_flux_values[i, j1, j2, direction, large_element] = tmp_surface_flux_values[i, j1, j2,
+                                                                                                     direction,
+                                                                                                     large_element]
     end
 
     return nothing
 end
 
 # Kernel for calculating surface integrals
-function surface_integral_kernel!(du, factor_arr, surface_flux_values,
+function surface_integral_kernel!(du, inverse_weights, surface_flux_values,
                                   equations::AbstractEquations{3})
     i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
     j = (blockIdx().y - 1) * blockDim().y + threadIdx().y
@@ -2081,11 +1790,11 @@ function surface_integral_kernel!(du, factor_arr, surface_flux_values,
             du[i, j1, j2, j3, k] -= (surface_flux_values[i, j2, j3, 1, k] * isequal(j1, 1) +
                                      surface_flux_values[i, j1, j3, 3, k] * isequal(j2, 1) +
                                      surface_flux_values[i, j1, j2, 5, k] * isequal(j3, 1)) *
-                                    factor_arr[1]
+                                    inverse_weights[1]
             du[i, j1, j2, j3, k] += (surface_flux_values[i, j2, j3, 2, k] * isequal(j1, u2) +
                                      surface_flux_values[i, j1, j3, 4, k] * isequal(j2, u2) +
                                      surface_flux_values[i, j1, j2, 6, k] * isequal(j3, u2)) *
-                                    factor_arr[2]
+                                    inverse_weights[end]
         end
     end
 
@@ -2105,7 +1814,7 @@ function jacobian_kernel!(du, inverse_jacobian, equations::AbstractEquations{3})
         j2 = div(rem(j - 1, u2^2), u2) + 1
         j3 = rem(rem(j - 1, u2^2), u2) + 1
 
-        @inbounds du[i, j1, j2, j3, k] *= -inverse_jacobian[k]
+        @inbounds du[i, j1, j2, j3, k] *= -ldg_nc(inverse_jacobian, k)
     end
 
     return nothing

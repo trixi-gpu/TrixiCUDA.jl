@@ -2,12 +2,12 @@
 
 include("dg_2d_kernel.jl")
 
-# Functions that begin with `cuda_` are the functions that pack CUDA kernels together to do 
-# partial work in semidiscretization. They are used to invoke kernels from the host (i.e., CPU) 
-# and run them on the device (i.e., GPU).
-
 # Note that `volume_integral::VolumeIntegralPureLGLFiniteVolume` is currently experimental
 # in Trixi.jl and it is not implemented here.
+
+# TODO: All the limits on the kernel launch configuration should be checked and resolved by
+# strided loops in the future. The current implementation is a temporary solution to avoid 
+# kernel launch failure.
 
 # Compute the DG volume term on the GPU for 2D problems using the classical 
 # weak form volume operator.
@@ -22,7 +22,7 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{2}, nonconservative_terms, 
     if thread_per_block <= MAX_THREADS_PER_BLOCK && shmem_per_block <= MAX_SHARED_MEMORY_PER_BLOCK
         # Go with the optimized version (frequent use)
         threads = (size(du, 1), size(du, 2)^2, 1)
-        blocks = (1, 1, size(du, 4))
+        blocks = (size(du, 4), 1, 1)
         flux_weak_form_kernel = @cuda launch=false flux_weak_form_kernel!(du, u, derivative_hat,
                                                                           equations, flux)
         if CUDA.maxthreads(flux_weak_form_kernel) < thread_per_block
@@ -65,7 +65,7 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{2}, nonconservative_terms::
     if thread_per_block <= MAX_THREADS_PER_BLOCK && shmem_per_block <= MAX_SHARED_MEMORY_PER_BLOCK
         # Go with the optimized version (frequent use)
         threads = (1, size(du, 2)^2, 1)
-        blocks = (1, 1, size(du, 4))
+        blocks = (size(du, 4), 1, 1)
         volume_flux_integral_kernel = @cuda launch=false volume_flux_integral_kernel!(du, u,
                                                                                       derivative_split,
                                                                                       equations,
@@ -116,7 +116,7 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{2}, nonconservative_terms::
     if thread_per_block <= MAX_THREADS_PER_BLOCK && shmem_per_block <= MAX_SHARED_MEMORY_PER_BLOCK
         # Go with the optimized version (frequent use)
         threads = (1, size(du, 2)^2, 1)
-        blocks = (1, 1, size(du, 4))
+        blocks = (size(du, 4), 1, 1)
         volume_flux_integral_kernel = @cuda launch=false volume_flux_integral_kernel!(du, u,
                                                                                       derivative_split,
                                                                                       equations,
@@ -193,7 +193,7 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{2}, nonconservative_terms::
     if thread_per_block <= MAX_THREADS_PER_BLOCK && shmem_per_block <= MAX_SHARED_MEMORY_PER_BLOCK
         # Go with the optimized version (frequent use)
         threads = (1, size(u, 2)^2, 1)
-        blocks = (1, 1, size(u, 4))
+        blocks = (size(u, 4), 1, 1)
         volume_flux_integral_dgfv_kernel = @cuda launch=false volume_flux_integral_dgfv_kernel!(du,
                                                                                                 u,
                                                                                                 alpha,
@@ -280,7 +280,7 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{2}, nonconservative_terms::
     if thread_per_block <= MAX_THREADS_PER_BLOCK && shmem_per_block <= MAX_SHARED_MEMORY_PER_BLOCK
         # Go with the optimized version (frequent use)
         threads = (1, size(u, 2)^2, 1)
-        blocks = (1, 1, size(u, 4))
+        blocks = (size(u, 4), 1, 1)
         volume_flux_integral_dgfv_kernel = @cuda launch=false volume_flux_integral_dgfv_kernel!(du,
                                                                                                 u,
                                                                                                 alpha,

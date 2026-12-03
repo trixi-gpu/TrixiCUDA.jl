@@ -88,7 +88,7 @@ end
 
 # Kernel for flux-differencing volume integrals
 function volume_flux_integral_fused_kernel!(du, u, derivative_split,
-                                            equations::AbstractEquations{1}, 
+                                            equations::AbstractEquations{1},
                                             volume_flux::Any)
     idx = (blockIdx().x - 1) * blockDim().x + threadIdx().x
 
@@ -270,7 +270,7 @@ function volume_flux_integral_kernel!(du, u, derivative_split,
 end
 
 # Kernel for DG-FV volume integrals
-function volume_flux_integral_dgfv_fused_kernel!(du, u, alpha, atol, derivative_split, inverse_weights, 
+function volume_flux_integral_dgfv_fused_kernel!(du, u, alpha, atol, derivative_split, inverse_weights,
                                                  equations::AbstractEquations{1},
                                                  volume_flux_dg::Any, volume_flux_fv::Any)
     idx = (blockIdx().x - 1) * blockDim().x + threadIdx().x
@@ -408,7 +408,7 @@ function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split,
 end
 
 # Kernel for nonconservative DG-FV volume integrals
-function volume_flux_integral_dgfv_fused_kernel!(du, u, alpha, atol, derivative_split, inverse_weights, 
+function volume_flux_integral_dgfv_fused_kernel!(du, u, alpha, atol, derivative_split, inverse_weights,
                                                  equations::AbstractEquations{1},
                                                  volume_flux_dg::Any, noncons_flux_dg::Any,
                                                  volume_flux_fv::Any, noncons_flux_fv::Any)

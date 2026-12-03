@@ -86,7 +86,7 @@ function flux_weak_form_kernel!(du, u, derivative_hat,
     return nothing
 end
 
-# Kernel for calculating volume integrals
+# Kernel for flux-differencing volume integrals
 function volume_flux_integral_fused_kernel!(du, u, derivative_split,
                                             equations::AbstractEquations{1}, 
                                             volume_flux::Any)
@@ -114,7 +114,7 @@ function volume_flux_integral_fused_kernel!(du, u, derivative_split,
     return nothing
 end
 
-# Kernel for calculating volume integrals without nonconservative terms using shared memory
+# Kernel for flux-differencing volume integrals using shared memory
 function volume_flux_integral_kernel!(du, u, derivative_split,
                                       equations::AbstractEquations{1}, volume_flux::Any)
     # Set tile width
@@ -172,7 +172,7 @@ function volume_flux_integral_kernel!(du, u, derivative_split,
     return nothing
 end
 
-# Kernel for calculating symmetric and nonconservative volume integrals
+# Kernel for nonconservative flux-differencing volume integrals
 function volume_flux_integral_fused_kernel!(du, u, derivative_split,
                                             equations::AbstractEquations{1},
                                             symmetric_flux::Any, nonconservative_flux::Any)
@@ -204,7 +204,7 @@ function volume_flux_integral_fused_kernel!(du, u, derivative_split,
     return nothing
 end
 
-# Kernel for calculating volume integrals with nonconservative terms using shared memory
+# Kernel for nonconservative flux-differencing volume integrals using shared memory
 function volume_flux_integral_kernel!(du, u, derivative_split,
                                       equations::AbstractEquations{1},
                                       symmetric_flux::Any, nonconservative_flux::Any)
@@ -269,7 +269,7 @@ function volume_flux_integral_kernel!(du, u, derivative_split,
     return nothing
 end
 
-# Kernel for calculating pure DG and DG-FV volume integrals
+# Kernel for DG-FV volume integrals
 function volume_flux_integral_dgfv_fused_kernel!(du, u, alpha, atol, derivative_split, inverse_weights, 
                                                  equations::AbstractEquations{1},
                                                  volume_flux_dg::Any, volume_flux_fv::Any)
@@ -321,7 +321,7 @@ function volume_flux_integral_dgfv_fused_kernel!(du, u, alpha, atol, derivative_
     return nothing
 end
 
-# Kernel for calculating pure DG and DG-FV volume integrals without nonconservative terms using shared memory
+# Kernel for DG-FV volume integrals using shared memory
 function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split, inverse_weights,
                                            equations::AbstractEquations{1},
                                            volume_flux_dg::Any, volume_flux_fv::Any)
@@ -407,7 +407,7 @@ function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split,
     return nothing
 end
 
-# Kernel for calculating pure DG and DG-FV volume integrals with nonconservative terms
+# Kernel for nonconservative DG-FV volume integrals
 function volume_flux_integral_dgfv_fused_kernel!(du, u, alpha, atol, derivative_split, inverse_weights, 
                                                  equations::AbstractEquations{1},
                                                  volume_flux_dg::Any, noncons_flux_dg::Any,
@@ -466,7 +466,7 @@ function volume_flux_integral_dgfv_fused_kernel!(du, u, alpha, atol, derivative_
     return nothing
 end
 
-# Kernel for calculating pure DG and DG-FV volume integrals with nonconservative terms using shared memory
+# Kernel for nonconservative DG-FV volume integrals using shared memory
 function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split, inverse_weights,
                                            equations::AbstractEquations{1},
                                            volume_flux_dg::Any, noncons_flux_dg::Any,

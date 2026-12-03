@@ -61,7 +61,6 @@ function weak_form_kernel!(du, derivative_hat, flux_arr1, flux_arr2, flux_arr3)
     return nothing
 end
 
-############################################################################## New optimization
 # Kernel for calculating volume integrals with weak form
 function flux_weak_form_kernel!(du, u, derivative_hat,
                                 equations::AbstractEquations{3}, flux::Any)
@@ -184,7 +183,6 @@ function volume_integral_kernel!(du, derivative_split, volume_flux_arr1, volume_
     return nothing
 end
 
-############################################################################## New optimization
 # Kernel for calculating volume integrals without conservative terms
 function volume_flux_integral_kernel!(du, u, derivative_split,
                                       equations::AbstractEquations{3}, volume_flux::Any)
@@ -336,7 +334,6 @@ function volume_integral_kernel!(du, derivative_split,
     return nothing
 end
 
-############################################################################## New optimization
 # Kernel for calculating volume integrals with conservative terms
 function volume_flux_integral_kernel!(du, u, derivative_split,
                                       equations::AbstractEquations{3},
@@ -585,7 +582,6 @@ function volume_integral_dgfv_kernel!(du, alpha, derivative_split, inverse_weigh
     return nothing
 end
 
-############################################################################## New optimization
 # Kernel for calculating pure DG and DG-FV volume integrals without conservative terms
 function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split, inverse_weights,
                                            equations::AbstractEquations{3},
@@ -922,7 +918,6 @@ function volume_integral_dgfv_kernel!(du, alpha, derivative_split, inverse_weigh
     return nothing
 end
 
-############################################################################## New optimization
 # Kernel for calculating pure DG and DG-FV volume integrals with conservative terms
 function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split, inverse_weights,
                                            equations::AbstractEquations{3},

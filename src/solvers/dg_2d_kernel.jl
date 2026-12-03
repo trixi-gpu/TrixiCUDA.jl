@@ -51,7 +51,7 @@ function weak_form_kernel!(du, derivative_hat, flux_arr1, flux_arr2)
     return nothing
 end
 
-# Kernel for calculating volume integrals with weak form
+# Kernel for calculating volume integrals with weak form using shared memory
 function flux_weak_form_kernel!(du, u, derivative_hat,
                                 equations::AbstractEquations{2}, flux::Any)
     # Set tile width
@@ -159,7 +159,7 @@ function volume_integral_kernel!(du, derivative_split, volume_flux_arr1, volume_
     return nothing
 end
 
-# Kernel for calculating volume integrals without conservative terms
+# Kernel for calculating volume integrals without nonconservative terms using shared memory
 function volume_flux_integral_kernel!(du, u, derivative_split,
                                       equations::AbstractEquations{2}, volume_flux::Any)
     # Set tile width
@@ -290,7 +290,7 @@ function volume_integral_kernel!(du, derivative_split, symmetric_flux_arr1, symm
     return nothing
 end
 
-# Kernel for calculating volume integrals with conservative terms
+# Kernel for calculating volume integrals with nonconservative terms using shared memory
 function volume_flux_integral_kernel!(du, u, derivative_split,
                                       equations::AbstractEquations{2},
                                       symmetric_flux::Any, nonconservative_flux::Any)
@@ -489,7 +489,7 @@ function volume_integral_dgfv_kernel!(du, alpha, derivative_split, inverse_weigh
     return nothing
 end
 
-# Kernel for calculating pure DG and DG-FV volume integrals without conservative terms
+# Kernel for calculating pure DG and DG-FV volume integrals without nonconservative terms using shared memory
 function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split, inverse_weights,
                                            equations::AbstractEquations{2},
                                            volume_flux_dg::Any, volume_flux_fv::Any)
@@ -749,7 +749,7 @@ function volume_integral_dgfv_kernel!(du, alpha, derivative_split, inverse_weigh
     return nothing
 end
 
-# Kernel for calculating pure DG and DG-FV volume integrals with conservative terms
+# Kernel for calculating pure DG and DG-FV volume integrals with nonconservative terms using shared memory
 function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split, inverse_weights,
                                            equations::AbstractEquations{2},
                                            volume_flux_dg::Any, noncons_flux_dg::Any,

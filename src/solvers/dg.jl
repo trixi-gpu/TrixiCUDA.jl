@@ -4,15 +4,15 @@
 # TODO: Keep more callback computations on the GPU and improve the interface to
 # reduce host transfers and avoid pass-through adapters like this one.
 
-# This method is still needed because Trixi.jl's callbacks (e.g., `StepsizeCallback` 
-# and `AnalysisCallback`) call `wrap_array` on the integrator state.
-@inline function wrap_array(u_ode::AbstractGPUArray, mesh::AbstractMesh, equations,
-                            dg::DGSEM, cache)
-    reshape(u_ode, nvariables(equations), ntuple(_ -> nnodes(dg), ndims(mesh))...,
-            nelements(dg, cache))
+# Trixi.jl's callbacks (e.g., `StepsizeCallback`) call `wrap_array` on the integrator state.
+# The GPU state is already allocated in DG layout, so it is returned as is.
+@inline function wrap_array(u_ode::AbstractGPUArray, mesh::TreeMesh, equations,
+                            dg::DGSEM{<:LobattoLegendreBasisGPU}, cache)
+    return u_ode
 end
-# Callbacks copy the GPU state to a host array that already has the expected layout.
-# Return it directly to support Trixi's existing callback interface.
+
+# Trixi.jl's `SaveSolutionCallback` and `SaveRestartCallback` copy the GPU state to the
+# host via `Array(u_ode)`, which keeps the DG layout, so it is returned as is.
 @inline function wrap_array_native(u_ode::Array, mesh::TreeMesh, equations,
                                    dg::DGSEM{<:LobattoLegendreBasisGPU}, cache)
     return u_ode

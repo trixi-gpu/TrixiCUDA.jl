@@ -13,7 +13,7 @@ end
 
 # Trixi.jl's `SaveSolutionCallback` and `SaveRestartCallback` copy the GPU state to the
 # host via `Array(u_ode)`, which keeps the DG layout, so it is returned as is.
-@inline function wrap_array_native(u_ode::AbstractArray, mesh::TreeMesh, equations,
+@inline function wrap_array_native(u_ode::Array, mesh::TreeMesh, equations,
                                    dg::DGSEM{<:LobattoLegendreBasisGPU}, cache)
     return u_ode
 end

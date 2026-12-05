@@ -51,8 +51,7 @@ function weak_form_kernel!(du, derivative_hat, flux_arr1, flux_arr2)
     return nothing
 end
 
-############################################################################## New optimization
-# Kernel for calculating volume integrals with weak form
+# Kernel for calculating volume integrals with weak form using shared memory
 function flux_weak_form_kernel!(du, u, derivative_hat,
                                 equations::AbstractEquations{2}, flux::Any)
     # Set tile width
@@ -105,63 +104,43 @@ function flux_weak_form_kernel!(du, u, derivative_hat,
     return nothing
 end
 
-# Kernel for calculating volume fluxes
-function volume_flux_kernel!(volume_flux_arr1, volume_flux_arr2, u, equations::AbstractEquations{2},
-                             volume_flux::Any)
-    j = (blockIdx().x - 1) * blockDim().x + threadIdx().x
-    k = (blockIdx().y - 1) * blockDim().y + threadIdx().y
+# Kernel for flux-differencing volume integrals
+function volume_flux_integral_fused_kernel!(du, u, derivative_split,
+                                            equations::AbstractEquations{2},
+                                            volume_flux::Any)
+    idx = (blockIdx().x - 1) * blockDim().x + threadIdx().x
 
-    if (j <= size(u, 2)^3 && k <= size(u, 4))
-        u2 = size(u, 2)
-
-        j1 = div(j - 1, u2^2) + 1
-        j2 = div(rem(j - 1, u2^2), u2) + 1
-        j3 = rem(rem(j - 1, u2^2), u2) + 1
+    if idx <= size(du, 2)^2 * size(du, 4)
+        j = rem(idx - 1, size(du, 2)^2)
+        j1 = rem(j, size(du, 2)) + 1 # node in x direction, changes fastest
+        j2 = div(j, size(du, 2)) + 1 # node in y direction
+        k = div(idx - 1, size(du, 2)^2) + 1 # element
 
         u_node = get_node_vars(u, equations, j1, j2, k)
-        u_node1 = get_node_vars(u, equations, j3, j2, k)
-        u_node2 = get_node_vars(u, equations, j1, j3, k)
-
-        volume_flux_node1 = volume_flux(u_node, u_node1, 1, equations)
-        volume_flux_node2 = volume_flux(u_node, u_node2, 2, equations)
-
-        for ii in axes(u, 1)
-            @inbounds begin
-                volume_flux_arr1[ii, j1, j3, j2, k] = volume_flux_node1[ii]
-                volume_flux_arr2[ii, j1, j2, j3, k] = volume_flux_node2[ii]
-            end
-        end
-    end
-
-    return nothing
-end
-
-# Kernel for calculating volume integrals
-function volume_integral_kernel!(du, derivative_split, volume_flux_arr1, volume_flux_arr2,
-                                 equations::AbstractEquations{2})
-    i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
-    j = (blockIdx().y - 1) * blockDim().y + threadIdx().y
-    k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
-
-    if (i <= size(du, 1) && j <= size(du, 2)^2 && k <= size(du, 4))
-        j1 = div(j - 1, size(du, 2)) + 1
-        j2 = rem(j - 1, size(du, 2)) + 1
-
-        @inbounds du[i, j1, j2, k] = zero(eltype(du)) # initialize `du` with zeros
+        du_node = zero(u_node) # initialize with zeros
 
         for ii in axes(du, 2)
-            @inbounds du[i, j1, j2, k] += volume_flux_arr1[i, j1, ii, j2, k] * derivative_split[j1, ii] *
-                                          (1 - isequal(j1, ii)) + # set diagonal elements to zeros
-                                          volume_flux_arr2[i, j1, j2, ii, k] * derivative_split[j2, ii] *
-                                          (1 - isequal(j2, ii)) # set diagonal elements to zeros
+            u_node1 = get_node_vars(u, equations, ii, j2, k)
+            u_node2 = get_node_vars(u, equations, j1, ii, k)
+
+            volume_flux_node1 = volume_flux(u_node, u_node1, 1, equations)
+            volume_flux_node2 = volume_flux(u_node, u_node2, 2, equations)
+
+            @inbounds du_node += volume_flux_node1 * derivative_split[j1, ii] *
+                                 (1 - isequal(j1, ii)) + # set diagonal elements to zeros
+                                 volume_flux_node2 * derivative_split[j2, ii] *
+                                 (1 - isequal(j2, ii)) # set diagonal elements to zeros
+        end
+
+        for ii in Base.OneTo(nvariables(equations))
+            @inbounds du[ii, j1, j2, k] = du_node[ii]
         end
     end
 
     return nothing
 end
 
-############################################################################## New optimization
-# Kernel for calculating volume integrals without conservative terms
+# Kernel for flux-differencing volume integrals using shared memory
 function volume_flux_integral_kernel!(du, u, derivative_split,
                                       equations::AbstractEquations{2}, volume_flux::Any)
     # Set tile width
@@ -225,75 +204,47 @@ function volume_flux_integral_kernel!(du, u, derivative_split,
     return nothing
 end
 
-# Kernel for calculating symmetric and nonconservative fluxes
-function noncons_volume_flux_kernel!(symmetric_flux_arr1, symmetric_flux_arr2, noncons_flux_arr1,
-                                     noncons_flux_arr2, u, derivative_split,
-                                     equations::AbstractEquations{2}, symmetric_flux::Any,
-                                     nonconservative_flux::Any)
-    j = (blockIdx().x - 1) * blockDim().x + threadIdx().x
-    k = (blockIdx().y - 1) * blockDim().y + threadIdx().y
+# Kernel for nonconservative flux-differencing volume integrals
+function volume_flux_integral_fused_kernel!(du, u, derivative_split,
+                                            equations::AbstractEquations{2},
+                                            symmetric_flux::Any, nonconservative_flux::Any)
+    idx = (blockIdx().x - 1) * blockDim().x + threadIdx().x
 
-    if (j <= size(u, 2)^3 && k <= size(u, 4))
-        u2 = size(u, 2)
-
-        j1 = div(j - 1, u2^2) + 1
-        j2 = div(rem(j - 1, u2^2), u2) + 1
-        j3 = rem(rem(j - 1, u2^2), u2) + 1
+    if idx <= size(du, 2)^2 * size(du, 4)
+        j = rem(idx - 1, size(du, 2)^2)
+        j1 = rem(j, size(du, 2)) + 1 # node in x direction, changes fastest
+        j2 = div(j, size(du, 2)) + 1 # node in y direction
+        k = div(idx - 1, size(du, 2)^2) + 1 # element
 
         u_node = get_node_vars(u, equations, j1, j2, k)
-        u_node1 = get_node_vars(u, equations, j3, j2, k)
-        u_node2 = get_node_vars(u, equations, j1, j3, k)
-
-        symmetric_flux_node1 = symmetric_flux(u_node, u_node1, 1, equations)
-        symmetric_flux_node2 = symmetric_flux(u_node, u_node2, 2, equations)
-
-        noncons_flux_node1 = nonconservative_flux(u_node, u_node1, 1, equations)
-        noncons_flux_node2 = nonconservative_flux(u_node, u_node2, 2, equations)
-
-        for ii in axes(u, 1)
-            @inbounds begin
-                symmetric_flux_arr1[ii, j1, j3, j2, k] = symmetric_flux_node1[ii] * derivative_split[j1, j3] *
-                                                         (1 - isequal(j1, j3)) # set diagonal elements to zeros
-                symmetric_flux_arr2[ii, j1, j2, j3, k] = symmetric_flux_node2[ii] * derivative_split[j2, j3] *
-                                                         (1 - isequal(j2, j3)) # set diagonal elements to zeros
-
-                noncons_flux_arr1[ii, j1, j3, j2, k] = noncons_flux_node1[ii]
-                noncons_flux_arr2[ii, j1, j2, j3, k] = noncons_flux_node2[ii]
-            end
-        end
-    end
-
-    return nothing
-end
-
-# Kernel for calculating symmetric and nonconservative volume integrals
-function volume_integral_kernel!(du, derivative_split, symmetric_flux_arr1, symmetric_flux_arr2,
-                                 noncons_flux_arr1, noncons_flux_arr2)
-    i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
-    j = (blockIdx().y - 1) * blockDim().y + threadIdx().y
-    k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
-
-    if (i <= size(du, 1) && j <= size(du, 2)^2 && k <= size(du, 4))
-        j1 = div(j - 1, size(du, 2)) + 1
-        j2 = rem(j - 1, size(du, 2)) + 1
-
-        @inbounds du[i, j1, j2, k] = zero(eltype(du)) # initialize `du` with zeros
+        du_node = zero(u_node) # initialize with zeros
 
         for ii in axes(du, 2)
-            @inbounds du[i, j1, j2, k] += symmetric_flux_arr1[i, j1, ii, j2, k] +
-                                          symmetric_flux_arr2[i, j1, j2, ii, k] +
-                                          0.5f0 *
-                                          derivative_split[j1, ii] * noncons_flux_arr1[i, j1, ii, j2, k] +
-                                          0.5f0 *
-                                          derivative_split[j2, ii] * noncons_flux_arr2[i, j1, j2, ii, k]
+            u_node1 = get_node_vars(u, equations, ii, j2, k)
+            u_node2 = get_node_vars(u, equations, j1, ii, k)
+
+            symmetric_flux_node1 = symmetric_flux(u_node, u_node1, 1, equations) *
+                                   derivative_split[j1, ii] * (1 - isequal(j1, ii)) # set diagonal elements to zeros
+            symmetric_flux_node2 = symmetric_flux(u_node, u_node2, 2, equations) *
+                                   derivative_split[j2, ii] * (1 - isequal(j2, ii)) # set diagonal elements to zeros
+
+            noncons_flux_node1 = nonconservative_flux(u_node, u_node1, 1, equations)
+            noncons_flux_node2 = nonconservative_flux(u_node, u_node2, 2, equations)
+
+            @inbounds du_node += symmetric_flux_node1 + symmetric_flux_node2 +
+                                 0.5f0 * derivative_split[j1, ii] * noncons_flux_node1 +
+                                 0.5f0 * derivative_split[j2, ii] * noncons_flux_node2
+        end
+
+        for ii in Base.OneTo(nvariables(equations))
+            @inbounds du[ii, j1, j2, k] = du_node[ii]
         end
     end
 
     return nothing
 end
 
-############################################################################## New optimization
-# Kernel for calculating volume integrals with conservative terms
+# Kernel for nonconservative flux-differencing volume integrals using shared memory
 function volume_flux_integral_kernel!(du, u, derivative_split,
                                       equations::AbstractEquations{2},
                                       symmetric_flux::Any, nonconservative_flux::Any)
@@ -367,133 +318,81 @@ function volume_flux_integral_kernel!(du, u, derivative_split,
     return nothing
 end
 
-# Kernel for calculating pure DG and DG-FV volume fluxes
-function volume_flux_dgfv_kernel!(volume_flux_arr1, volume_flux_arr2, fstar1_L, fstar1_R,
-                                  fstar2_L, fstar2_R, u, alpha, atol,
-                                  equations::AbstractEquations{2},
-                                  volume_flux_dg::Any, volume_flux_fv::Any)
-    j = (blockIdx().x - 1) * blockDim().x + threadIdx().x
-    k = (blockIdx().y - 1) * blockDim().y + threadIdx().y
+# Kernel for DG-FV volume integrals
+function volume_flux_integral_dgfv_fused_kernel!(du, u, alpha, atol, derivative_split, inverse_weights,
+                                                 equations::AbstractEquations{2},
+                                                 volume_flux_dg::Any, volume_flux_fv::Any)
+    idx = (blockIdx().x - 1) * blockDim().x + threadIdx().x
 
-    if (j <= size(u, 2)^3 && k <= size(u, 4))
-        u2 = size(u, 2)
+    if idx <= size(du, 2)^2 * size(du, 4)
+        j = rem(idx - 1, size(du, 2)^2)
+        j1 = rem(j, size(du, 2)) + 1 # node in x direction, changes fastest
+        j2 = div(j, size(du, 2)) + 1 # node in y direction
+        k = div(idx - 1, size(du, 2)^2) + 1 # element
 
-        j1 = div(j - 1, u2^2) + 1
-        j2 = div(rem(j - 1, u2^2), u2) + 1
-        j3 = rem(rem(j - 1, u2^2), u2) + 1
-
-        dg_only = isapprox(alpha[k], 0, atol = atol)
-
-        u_node = get_node_vars(u, equations, j1, j2, k)
-        u_node1 = get_node_vars(u, equations, j3, j2, k)
-        u_node2 = get_node_vars(u, equations, j1, j3, k)
-
-        volume_flux_node1 = volume_flux_dg(u_node, u_node1, 1, equations)
-        volume_flux_node2 = volume_flux_dg(u_node, u_node2, 2, equations)
-
-        for ii in axes(u, 1)
-            @inbounds begin
-                volume_flux_arr1[ii, j1, j3, j2, k] = volume_flux_node1[ii]
-                volume_flux_arr2[ii, j1, j2, j3, k] = volume_flux_node2[ii]
-            end
-
-            # Small optimization, no much performance gain
-            if isequal(j1 + 1, j3) # avoid race condition
-                flux_fv_node1 = volume_flux_fv(u_node, u_node1, 1, equations)
-
-                @inbounds begin
-                    fstar1_L[ii, j3, j2, k] = flux_fv_node1[ii] * (1 - dg_only)
-                    fstar1_R[ii, j3, j2, k] = flux_fv_node1[ii] * (1 - dg_only)
-                end
-            end
-
-            if isequal(j2 + 1, j3) # avoid race condition
-                flux_fv_node2 = volume_flux_fv(u_node, u_node2, 2, equations)
-
-                @inbounds begin
-                    fstar2_L[ii, j1, j3, k] = flux_fv_node2[ii] * (1 - dg_only)
-                    fstar2_R[ii, j1, j3, k] = flux_fv_node2[ii] * (1 - dg_only)
-                end
-            end
-        end
-
-        # if j1 != 1 && j3 == 1 # bad
-        #     u_ll = get_node_vars(u, equations, j1 - 1, j2, k)
-        #     u_rr = get_node_vars(u, equations, j1, j2, k)
-        #     flux_fv_node1 = volume_flux_fv(u_ll, u_rr, 1, equations)
-
-        #     for ii in axes(u, 1)
-        #         @inbounds begin
-        #             fstar1_L[ii, j1, j2, k] = flux_fv_node1[ii] * (1 - dg_only)
-        #             fstar1_R[ii, j1, j2, k] = flux_fv_node1[ii] * (1 - dg_only)
-        #         end
-        #     end
-        # end
-
-        # if j2 != 1 && j3 == 1 # bad
-        #     u_ll = get_node_vars(u, equations, j1, j2 - 1, k)
-        #     u_rr = get_node_vars(u, equations, j1, j2, k)
-        #     flux_fv_node2 = volume_flux_fv(u_ll, u_rr, 2, equations)
-
-        #     for ii in axes(u, 1)
-        #         @inbounds begin
-        #             fstar2_L[ii, j1, j2, k] = flux_fv_node2[ii] * (1 - dg_only)
-        #             fstar2_R[ii, j1, j2, k] = flux_fv_node2[ii] * (1 - dg_only)
-        #         end
-        #     end
-        # end
-    end
-
-    return nothing
-end
-
-# Kernel for calculating pure DG and DG-FV volume integrals
-function volume_integral_dgfv_kernel!(du, alpha, derivative_split, inverse_weights,
-                                      volume_flux_arr1, volume_flux_arr2,
-                                      fstar1_L, fstar1_R, fstar2_L, fstar2_R, atol,
-                                      equations::AbstractEquations{2})
-    i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
-    j = (blockIdx().y - 1) * blockDim().y + threadIdx().y
-    k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
-
-    if (i <= size(du, 1) && j <= size(du, 2)^2 && k <= size(du, 4))
-        j1 = div(j - 1, size(du, 2)) + 1
-        j2 = rem(j - 1, size(du, 2)) + 1
-
-        @inbounds begin
-            du[i, j1, j2, k] = zero(eltype(du)) # initialize `du` with zeros
-            alpha_element = alpha[k]
-        end
-
+        @inbounds alpha_element = alpha[k]
         dg_only = isapprox(alpha_element, 0, atol = atol)
 
+        u_node = get_node_vars(u, equations, j1, j2, k)
+        du_node = zero(u_node) # initialize with zeros
+
+        # DG part
         for ii in axes(du, 2)
-            @inbounds du[i, j1, j2, k] += (derivative_split[j1, ii] *
-                                           (1 - isequal(j1, ii)) * # set diagonal elements to zeros
-                                           volume_flux_arr1[i, j1, ii, j2, k] +
-                                           derivative_split[j2, ii] *
-                                           (1 - isequal(j2, ii)) * # set diagonal elements to zeros
-                                           volume_flux_arr2[i, j1, j2, ii, k]) * dg_only +
-                                          ((1 - alpha_element) * derivative_split[j1, ii] *
-                                           (1 - isequal(j1, ii)) * # set diagonal elements to zeros
-                                           volume_flux_arr1[i, j1, ii, j2, k] +
-                                           (1 - alpha_element) * derivative_split[j2, ii] *
-                                           (1 - isequal(j2, ii)) * # set diagonal elements to zeros
-                                           volume_flux_arr2[i, j1, j2, ii, k]) * (1 - dg_only)
+            u_node1 = get_node_vars(u, equations, ii, j2, k)
+            u_node2 = get_node_vars(u, equations, j1, ii, k)
+
+            volume_flux_node1 = volume_flux_dg(u_node, u_node1, 1, equations)
+            volume_flux_node2 = volume_flux_dg(u_node, u_node2, 2, equations)
+
+            @inbounds du_node += (derivative_split[j1, ii] *
+                                  (1 - isequal(j1, ii)) * # set diagonal elements to zeros
+                                  volume_flux_node1 +
+                                  derivative_split[j2, ii] *
+                                  (1 - isequal(j2, ii)) * # set diagonal elements to zeros
+                                  volume_flux_node2) * dg_only +
+                                 ((1 - alpha_element) * derivative_split[j1, ii] *
+                                  (1 - isequal(j1, ii)) * # set diagonal elements to zeros
+                                  volume_flux_node1 +
+                                  (1 - alpha_element) * derivative_split[j2, ii] *
+                                  (1 - isequal(j2, ii)) * # set diagonal elements to zeros
+                                  volume_flux_node2) * (1 - dg_only)
         end
 
-        @inbounds du[i, j1, j2, k] += alpha_element *
-                                      (inverse_weights[j1] *
-                                       (fstar1_L[i, j1 + 1, j2, k] - fstar1_R[i, j1, j2, k]) +
-                                       inverse_weights[j2] *
-                                       (fstar2_L[i, j1, j2 + 1, k] - fstar2_R[i, j1, j2, k])) * (1 - dg_only)
+        # FV part: fluxes at the subcell interfaces on both sides, zero at element edges
+        fstar1_L_node = zero(u_node)
+        fstar1_R_node = zero(u_node)
+        fstar2_L_node = zero(u_node)
+        fstar2_R_node = zero(u_node)
+        if j1 < size(du, 2)
+            u_rr = get_node_vars(u, equations, j1 + 1, j2, k)
+            fstar1_L_node = volume_flux_fv(u_node, u_rr, 1, equations) * (1 - dg_only)
+        end
+        if j1 > 1
+            u_ll = get_node_vars(u, equations, j1 - 1, j2, k)
+            fstar1_R_node = volume_flux_fv(u_ll, u_node, 1, equations) * (1 - dg_only)
+        end
+        if j2 < size(du, 2)
+            u_rr = get_node_vars(u, equations, j1, j2 + 1, k)
+            fstar2_L_node = volume_flux_fv(u_node, u_rr, 2, equations) * (1 - dg_only)
+        end
+        if j2 > 1
+            u_ll = get_node_vars(u, equations, j1, j2 - 1, k)
+            fstar2_R_node = volume_flux_fv(u_ll, u_node, 2, equations) * (1 - dg_only)
+        end
+
+        @inbounds du_node += alpha_element *
+                             (inverse_weights[j1] * (fstar1_L_node - fstar1_R_node) +
+                              inverse_weights[j2] * (fstar2_L_node - fstar2_R_node)) * (1 - dg_only)
+
+        for ii in Base.OneTo(nvariables(equations))
+            @inbounds du[ii, j1, j2, k] = du_node[ii]
+        end
     end
 
     return nothing
 end
 
-############################################################################## New optimization
-# Kernel for calculating pure DG and DG-FV volume integrals without conservative terms
+# Kernel for DG-FV volume integrals using shared memory
 function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split, inverse_weights,
                                            equations::AbstractEquations{2},
                                            volume_flux_dg::Any, volume_flux_fv::Any)
@@ -606,155 +505,92 @@ function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split,
     return nothing
 end
 
-# Kernel for calculating pure DG and DG-FV volume fluxes
-function volume_flux_dgfv_kernel!(volume_flux_arr1, volume_flux_arr2, noncons_flux_arr1,
-                                  noncons_flux_arr2, fstar1_L, fstar1_R, fstar2_L, fstar2_R,
-                                  u, alpha, atol, derivative_split,
-                                  equations::AbstractEquations{2},
-                                  volume_flux_dg::Any, noncons_flux_dg::Any,
-                                  volume_flux_fv::Any, noncons_flux_fv::Any)
-    j = (blockIdx().x - 1) * blockDim().x + threadIdx().x
-    k = (blockIdx().y - 1) * blockDim().y + threadIdx().y
+# Kernel for nonconservative DG-FV volume integrals
+function volume_flux_integral_dgfv_fused_kernel!(du, u, alpha, atol, derivative_split, inverse_weights,
+                                                 equations::AbstractEquations{2},
+                                                 volume_flux_dg::Any, noncons_flux_dg::Any,
+                                                 volume_flux_fv::Any, noncons_flux_fv::Any)
+    idx = (blockIdx().x - 1) * blockDim().x + threadIdx().x
 
-    if (j <= size(u, 2)^3 && k <= size(u, 4))
-        u2 = size(u, 2)
+    if idx <= size(du, 2)^2 * size(du, 4)
+        j = rem(idx - 1, size(du, 2)^2)
+        j1 = rem(j, size(du, 2)) + 1 # node in x direction, changes fastest
+        j2 = div(j, size(du, 2)) + 1 # node in y direction
+        k = div(idx - 1, size(du, 2)^2) + 1 # element
 
-        j1 = div(j - 1, u2^2) + 1
-        j2 = div(rem(j - 1, u2^2), u2) + 1
-        j3 = rem(rem(j - 1, u2^2), u2) + 1
-
-        dg_only = isapprox(alpha[k], 0, atol = atol)
-
-        u_node = get_node_vars(u, equations, j1, j2, k)
-        u_node1 = get_node_vars(u, equations, j3, j2, k)
-        u_node2 = get_node_vars(u, equations, j1, j3, k)
-
-        volume_flux_node1 = volume_flux_dg(u_node, u_node1, 1, equations)
-        volume_flux_node2 = volume_flux_dg(u_node, u_node2, 2, equations)
-
-        noncons_flux_node1 = noncons_flux_dg(u_node, u_node1, 1, equations)
-        noncons_flux_node2 = noncons_flux_dg(u_node, u_node2, 2, equations)
-
-        for ii in axes(u, 1)
-            @inbounds begin
-                volume_flux_arr1[ii, j1, j3, j2, k] = volume_flux_node1[ii] * derivative_split[j1, j3] *
-                                                      (1 - isequal(j1, j3)) # set diagonal elements to zeros
-                volume_flux_arr2[ii, j1, j2, j3, k] = volume_flux_node2[ii] * derivative_split[j2, j3] *
-                                                      (1 - isequal(j2, j3)) # set diagonal elements to zeros
-                noncons_flux_arr1[ii, j1, j3, j2, k] = noncons_flux_node1[ii]
-                noncons_flux_arr2[ii, j1, j2, j3, k] = noncons_flux_node2[ii]
-            end
-
-            # Small optimization, no much performance gain
-            if isequal(j1 + 1, j3) # avoid race condition
-                f1_node = volume_flux_fv(u_node, u_node1, 1, equations)
-                f1_L_node = noncons_flux_fv(u_node, u_node1, 1, equations)
-                f1_R_node = noncons_flux_fv(u_node1, u_node, 1, equations)
-
-                @inbounds begin
-                    fstar1_L[ii, j3, j2, k] = f1_node[ii] + 0.5f0 * f1_L_node[ii] * (1 - dg_only)
-                    fstar1_R[ii, j3, j2, k] = f1_node[ii] + 0.5f0 * f1_R_node[ii] * (1 - dg_only)
-                end
-            end
-
-            if isequal(j2 + 1, j3) # avoid race condition
-                f2_node = volume_flux_fv(u_node, u_node2, 2, equations)
-                f2_L_node = noncons_flux_fv(u_node, u_node2, 2, equations)
-                f2_R_node = noncons_flux_fv(u_node2, u_node, 2, equations)
-
-                @inbounds begin
-                    fstar2_L[ii, j1, j3, k] = f2_node[ii] + 0.5f0 * f2_L_node[ii] * (1 - dg_only)
-                    fstar2_R[ii, j1, j3, k] = f2_node[ii] + 0.5f0 * f2_R_node[ii] * (1 - dg_only)
-                end
-            end
-        end
-
-        # if j1 != 1 && j3 == 1 # bad
-        #     u_ll = get_node_vars(u, equations, j1 - 1, j2, k)
-        #     u_rr = get_node_vars(u, equations, j1, j2, k)
-
-        #     f1_node = volume_flux_fv(u_ll, u_rr, 1, equations)
-
-        #     f1_L_node = noncons_flux_fv(u_ll, u_rr, 1, equations)
-        #     f1_R_node = noncons_flux_fv(u_rr, u_ll, 1, equations)
-
-        #     for ii in axes(u, 1)
-        #         @inbounds begin
-        #             fstar1_L[ii, j1, j2, k] = f1_node[ii] + 0.5f0 * f1_L_node[ii] * (1 - dg_only)
-        #             fstar1_R[ii, j1, j2, k] = f1_node[ii] + 0.5f0 * f1_R_node[ii] * (1 - dg_only)
-        #         end
-        #     end
-        # end
-
-        # if j2 != 1 && j3 == 1 # bad
-        #     u_ll = get_node_vars(u, equations, j1, j2 - 1, k)
-        #     u_rr = get_node_vars(u, equations, j1, j2, k)
-
-        #     f2_node = volume_flux_fv(u_ll, u_rr, 2, equations)
-
-        #     f2_L_node = noncons_flux_fv(u_ll, u_rr, 2, equations)
-        #     f2_R_node = noncons_flux_fv(u_rr, u_ll, 2, equations)
-
-        #     for ii in axes(u, 1)
-        #         @inbounds begin
-        #             fstar2_L[ii, j1, j2, k] = f2_node[ii] + 0.5f0 * f2_L_node[ii] * (1 - dg_only)
-        #             fstar2_R[ii, j1, j2, k] = f2_node[ii] + 0.5f0 * f2_R_node[ii] * (1 - dg_only)
-        #         end
-        #     end
-        # end
-    end
-
-    return nothing
-end
-
-# Kernel for calculating pure DG and DG-FV volume integrals
-function volume_integral_dgfv_kernel!(du, alpha, derivative_split, inverse_weights,
-                                      volume_flux_arr1, volume_flux_arr2,
-                                      noncons_flux_arr1, noncons_flux_arr2,
-                                      fstar1_L, fstar1_R, fstar2_L, fstar2_R, atol,
-                                      equations::AbstractEquations{2})
-    i = (blockIdx().x - 1) * blockDim().x + threadIdx().x
-    j = (blockIdx().y - 1) * blockDim().y + threadIdx().y
-    k = (blockIdx().z - 1) * blockDim().z + threadIdx().z
-
-    if (i <= size(du, 1) && j <= size(du, 2)^2 && k <= size(du, 4))
-        j1 = div(j - 1, size(du, 2)) + 1
-        j2 = rem(j - 1, size(du, 2)) + 1
-
-        @inbounds begin
-            du[i, j1, j2, k] = zero(eltype(du)) # initialize `du` with zeros
-            alpha_element = alpha[k]
-        end
-
+        @inbounds alpha_element = alpha[k]
         dg_only = isapprox(alpha_element, 0, atol = atol)
 
+        u_node = get_node_vars(u, equations, j1, j2, k)
+        du_node = zero(u_node) # initialize with zeros
+
+        # DG part
         for ii in axes(du, 2)
-            @inbounds du[i, j1, j2, k] += (volume_flux_arr1[i, j1, ii, j2, k] +
-                                           volume_flux_arr2[i, j1, j2, ii, k] +
-                                           0.5f0 *
-                                           (derivative_split[j1, ii] * noncons_flux_arr1[i, j1, ii, j2, k] +
-                                            derivative_split[j2, ii] * noncons_flux_arr2[i, j1, j2, ii, k])) * dg_only +
-                                          ((1 - alpha_element) *
-                                           volume_flux_arr1[i, j1, ii, j2, k] +
-                                           (1 - alpha_element) *
-                                           volume_flux_arr2[i, j1, j2, ii, k] +
-                                           0.5f0 * (1 - alpha_element) *
-                                           (derivative_split[j1, ii] * noncons_flux_arr1[i, j1, ii, j2, k] +
-                                            derivative_split[j2, ii] * noncons_flux_arr2[i, j1, j2, ii, k])) * (1 - dg_only)
+            u_node1 = get_node_vars(u, equations, ii, j2, k)
+            u_node2 = get_node_vars(u, equations, j1, ii, k)
+
+            volume_flux_node1 = volume_flux_dg(u_node, u_node1, 1, equations) *
+                                derivative_split[j1, ii] * (1 - isequal(j1, ii)) # set diagonal elements to zeros
+            volume_flux_node2 = volume_flux_dg(u_node, u_node2, 2, equations) *
+                                derivative_split[j2, ii] * (1 - isequal(j2, ii)) # set diagonal elements to zeros
+
+            noncons_flux_node1 = noncons_flux_dg(u_node, u_node1, 1, equations)
+            noncons_flux_node2 = noncons_flux_dg(u_node, u_node2, 2, equations)
+
+            @inbounds du_node += (volume_flux_node1 + volume_flux_node2 +
+                                  0.5f0 *
+                                  (derivative_split[j1, ii] * noncons_flux_node1 +
+                                   derivative_split[j2, ii] * noncons_flux_node2)) * dg_only +
+                                 ((1 - alpha_element) * volume_flux_node1 +
+                                  (1 - alpha_element) * volume_flux_node2 +
+                                  0.5f0 * (1 - alpha_element) *
+                                  (derivative_split[j1, ii] * noncons_flux_node1 +
+                                   derivative_split[j2, ii] * noncons_flux_node2)) * (1 - dg_only)
         end
 
-        @inbounds du[i, j1, j2, k] += alpha_element *
-                                      (inverse_weights[j1] *
-                                       (fstar1_L[i, j1 + 1, j2, k] - fstar1_R[i, j1, j2, k]) +
-                                       inverse_weights[j2] *
-                                       (fstar2_L[i, j1, j2 + 1, k] - fstar2_R[i, j1, j2, k])) * (1 - dg_only)
+        # FV part: fluxes at the subcell interfaces on both sides, zero at element edges
+        fstar1_L_node = zero(u_node)
+        fstar1_R_node = zero(u_node)
+        fstar2_L_node = zero(u_node)
+        fstar2_R_node = zero(u_node)
+        if j1 < size(du, 2)
+            u_rr = get_node_vars(u, equations, j1 + 1, j2, k)
+            f1_node = volume_flux_fv(u_node, u_rr, 1, equations)
+            f1_L_node = noncons_flux_fv(u_node, u_rr, 1, equations)
+            fstar1_L_node = f1_node + 0.5f0 * f1_L_node * (1 - dg_only)
+        end
+        if j1 > 1
+            u_ll = get_node_vars(u, equations, j1 - 1, j2, k)
+            f1_node = volume_flux_fv(u_ll, u_node, 1, equations)
+            f1_R_node = noncons_flux_fv(u_node, u_ll, 1, equations)
+            fstar1_R_node = f1_node + 0.5f0 * f1_R_node * (1 - dg_only)
+        end
+        if j2 < size(du, 2)
+            u_rr = get_node_vars(u, equations, j1, j2 + 1, k)
+            f2_node = volume_flux_fv(u_node, u_rr, 2, equations)
+            f2_L_node = noncons_flux_fv(u_node, u_rr, 2, equations)
+            fstar2_L_node = f2_node + 0.5f0 * f2_L_node * (1 - dg_only)
+        end
+        if j2 > 1
+            u_ll = get_node_vars(u, equations, j1, j2 - 1, k)
+            f2_node = volume_flux_fv(u_ll, u_node, 2, equations)
+            f2_R_node = noncons_flux_fv(u_node, u_ll, 2, equations)
+            fstar2_R_node = f2_node + 0.5f0 * f2_R_node * (1 - dg_only)
+        end
+
+        @inbounds du_node += alpha_element *
+                             (inverse_weights[j1] * (fstar1_L_node - fstar1_R_node) +
+                              inverse_weights[j2] * (fstar2_L_node - fstar2_R_node)) * (1 - dg_only)
+
+        for ii in Base.OneTo(nvariables(equations))
+            @inbounds du[ii, j1, j2, k] = du_node[ii]
+        end
     end
 
     return nothing
 end
 
-############################################################################## New optimization
-# Kernel for calculating pure DG and DG-FV volume integrals with conservative terms
+# Kernel for nonconservative DG-FV volume integrals using shared memory
 function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split, inverse_weights,
                                            equations::AbstractEquations{2},
                                            volume_flux_dg::Any, noncons_flux_dg::Any,

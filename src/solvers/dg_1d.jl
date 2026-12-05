@@ -77,19 +77,13 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms::
         volume_flux_integral_kernel(du, u, derivative_split, equations, volume_flux;
                                     threads = threads, blocks = blocks, shmem = shmem_per_block)
     else
-        # How to optimize when size is large (less common use)?
-        volume_flux_arr = CuArray{RealT}(undef, size(u, 1), size(u, 2), size(u, 2), size(u, 3))
-
-        volume_flux_kernel = @cuda launch=false volume_flux_kernel!(volume_flux_arr, u, equations,
-                                                                    volume_flux)
-        volume_flux_kernel(volume_flux_arr, u, equations, volume_flux;
-                           kernel_configurator_2d(volume_flux_kernel, size(u, 2)^2, size(u, 3))...)
-
-        volume_integral_kernel = @cuda launch=false volume_integral_kernel!(du, derivative_split,
-                                                                            volume_flux_arr,
-                                                                            equations)
-        volume_integral_kernel(du, derivative_split, volume_flux_arr, equations;
-                               kernel_configurator_3d(volume_integral_kernel, size(du)...)...)
+        volume_flux_integral_fused_kernel = @cuda launch=false volume_flux_integral_fused_kernel!(du, u,
+                                                                                                  derivative_split,
+                                                                                                  equations,
+                                                                                                  volume_flux)
+        volume_flux_integral_fused_kernel(du, u, derivative_split, equations, volume_flux;
+                                          kernel_configurator_1d(volume_flux_integral_fused_kernel,
+                                                                 size(du, 2) * size(du, 3))...)
     end
 
     return nothing
@@ -127,27 +121,15 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms::
                                     nonconservative_flux;
                                     threads = threads, blocks = blocks, shmem = shmem_per_block)
     else
-        # How to optimize when size is large (less common use)?
-        symmetric_flux_arr = CuArray{RealT}(undef, size(u, 1), size(u, 2), size(u, 2), size(u, 3))
-        noncons_flux_arr = CuArray{RealT}(undef, size(u, 1), size(u, 2), size(u, 2), size(u, 3))
-
-        noncons_volume_flux_kernel = @cuda launch=false noncons_volume_flux_kernel!(symmetric_flux_arr,
-                                                                                    noncons_flux_arr,
-                                                                                    u,
-                                                                                    derivative_split,
-                                                                                    equations,
-                                                                                    symmetric_flux,
-                                                                                    nonconservative_flux)
-        noncons_volume_flux_kernel(symmetric_flux_arr, noncons_flux_arr, u, derivative_split,
-                                   equations, symmetric_flux, nonconservative_flux;
-                                   kernel_configurator_2d(noncons_volume_flux_kernel,
-                                                          size(u, 2)^2, size(u, 3))...)
-
-        volume_integral_kernel = @cuda launch=false volume_integral_kernel!(du, derivative_split,
-                                                                            symmetric_flux_arr,
-                                                                            noncons_flux_arr)
-        volume_integral_kernel(du, derivative_split, symmetric_flux_arr, noncons_flux_arr;
-                               kernel_configurator_3d(volume_integral_kernel, size(du)...)...)
+        volume_flux_integral_fused_kernel = @cuda launch=false volume_flux_integral_fused_kernel!(du, u,
+                                                                                                  derivative_split,
+                                                                                                  equations,
+                                                                                                  symmetric_flux,
+                                                                                                  nonconservative_flux)
+        volume_flux_integral_fused_kernel(du, u, derivative_split, equations, symmetric_flux,
+                                          nonconservative_flux;
+                                          kernel_configurator_1d(volume_flux_integral_fused_kernel,
+                                                                 size(du, 2) * size(du, 3))...)
     end
 
     return nothing
@@ -198,31 +180,19 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms::
                                          equations, volume_flux_dg, volume_flux_fv;
                                          threads = threads, blocks = blocks, shmem = shmem_per_block)
     else
-        # TODO: Remove `fstar` from cache initialization
-        fstar1_L = cache.fstar1_L
-        fstar1_R = cache.fstar1_R
-
-        volume_flux_arr = CuArray{RealT}(undef, size(u, 1), size(u, 2), size(u, 2), size(u, 3))
-
-        volume_flux_dgfv_kernel = @cuda launch=false volume_flux_dgfv_kernel!(volume_flux_arr, fstar1_L,
-                                                                              fstar1_R, u,
-                                                                              alpha, atol,
-                                                                              equations, volume_flux_dg,
-                                                                              volume_flux_fv)
-        volume_flux_dgfv_kernel(volume_flux_arr, fstar1_L, fstar1_R, u, alpha, atol, equations,
-                                volume_flux_dg, volume_flux_fv;
-                                kernel_configurator_2d(volume_flux_dgfv_kernel, size(u, 2)^2,
-                                                       size(u, 3))...)
-
-        volume_integral_dgfv_kernel = @cuda launch=false volume_integral_dgfv_kernel!(du, alpha,
-                                                                                      derivative_split,
-                                                                                      inverse_weights,
-                                                                                      volume_flux_arr,
-                                                                                      fstar1_L, fstar1_R,
-                                                                                      atol, equations)
-        volume_integral_dgfv_kernel(du, alpha, derivative_split, inverse_weights, volume_flux_arr,
-                                    fstar1_L, fstar1_R, atol, equations;
-                                    kernel_configurator_3d(volume_integral_dgfv_kernel, size(du)...)...)
+        volume_flux_integral_dgfv_fused_kernel = @cuda launch=false volume_flux_integral_dgfv_fused_kernel!(du,
+                                                                                                            u,
+                                                                                                            alpha,
+                                                                                                            atol,
+                                                                                                            derivative_split,
+                                                                                                            inverse_weights,
+                                                                                                            equations,
+                                                                                                            volume_flux_dg,
+                                                                                                            volume_flux_fv)
+        volume_flux_integral_dgfv_fused_kernel(du, u, alpha, atol, derivative_split, inverse_weights,
+                                               equations, volume_flux_dg, volume_flux_fv;
+                                               kernel_configurator_1d(volume_flux_integral_dgfv_fused_kernel,
+                                                                      size(du, 2) * size(du, 3))...)
     end
 
     return nothing
@@ -278,39 +248,22 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms::
                                          noncons_flux_fv;
                                          threads = threads, blocks = blocks, shmem = shmem_per_block)
     else
-        # TODO: Remove `fstar` from cache initialization
-        fstar1_L = cache.fstar1_L
-        fstar1_R = cache.fstar1_R
-
-        volume_flux_arr = CuArray{RealT}(undef, size(u, 1), size(u, 2), size(u, 2), size(u, 3))
-        noncons_flux_arr = CuArray{RealT}(undef, size(u, 1), size(u, 2), size(u, 2), size(u, 3))
-
-        volume_flux_dgfv_kernel = @cuda launch=false volume_flux_dgfv_kernel!(volume_flux_arr,
-                                                                              noncons_flux_arr,
-                                                                              fstar1_L, fstar1_R, u,
-                                                                              alpha, atol,
-                                                                              derivative_split,
-                                                                              equations,
-                                                                              volume_flux_dg,
-                                                                              noncons_flux_dg,
-                                                                              volume_flux_fv,
-                                                                              noncons_flux_fv)
-        volume_flux_dgfv_kernel(volume_flux_arr, noncons_flux_arr, fstar1_L, fstar1_R, u,
-                                alpha, atol, derivative_split, equations, volume_flux_dg,
-                                noncons_flux_dg, volume_flux_fv, noncons_flux_fv;
-                                kernel_configurator_2d(volume_flux_dgfv_kernel, size(u, 2)^2,
-                                                       size(u, 3))...)
-
-        volume_integral_dgfv_kernel = @cuda launch=false volume_integral_dgfv_kernel!(du, alpha,
-                                                                                      derivative_split,
-                                                                                      inverse_weights,
-                                                                                      volume_flux_arr,
-                                                                                      noncons_flux_arr,
-                                                                                      fstar1_L, fstar1_R,
-                                                                                      atol, equations)
-        volume_integral_dgfv_kernel(du, alpha, derivative_split, inverse_weights, volume_flux_arr,
-                                    noncons_flux_arr, fstar1_L, fstar1_R, atol, equations;
-                                    kernel_configurator_3d(volume_integral_dgfv_kernel, size(du)...)...)
+        volume_flux_integral_dgfv_fused_kernel = @cuda launch=false volume_flux_integral_dgfv_fused_kernel!(du,
+                                                                                                            u,
+                                                                                                            alpha,
+                                                                                                            atol,
+                                                                                                            derivative_split,
+                                                                                                            inverse_weights,
+                                                                                                            equations,
+                                                                                                            volume_flux_dg,
+                                                                                                            noncons_flux_dg,
+                                                                                                            volume_flux_fv,
+                                                                                                            noncons_flux_fv)
+        volume_flux_integral_dgfv_fused_kernel(du, u, alpha, atol, derivative_split, inverse_weights,
+                                               equations, volume_flux_dg, noncons_flux_dg,
+                                               volume_flux_fv, noncons_flux_fv;
+                                               kernel_configurator_1d(volume_flux_integral_dgfv_fused_kernel,
+                                                                      size(du, 2) * size(du, 3))...)
     end
 
     return nothing

@@ -29,25 +29,31 @@ function init_device()
     end
 end
 
-# f(1) + f(2) + ... + f(N), written out at compile time as one running sum: no loop 
-# to unroll and no tuple of the terms, so the sum stays in registers.
-@generated function unrolled_sum(f, ::Val{N}) where {N}
-    terms = [:(f($j)) for j in 1:N]
+@inline muladd_node(s, x, y) = SVector(ntuple(@inline(v -> muladd(s, x[v], y[v])), Val(length(x))))
+
+# Sum a[j] * b(j) as a chain of fused multiply-adds in the order of CPU kernels (`@muladd`). 
+# A plain sum is equally accurate; this order makes the GPU round like the CPU.
+# TODO: Switch back to a plain sum once `@test_approx` uses an absolute tolerance (`atol`);
+# without it, results that cancel to almost zero fail on one-step rounding differences.
+@generated function unrolled_muladd(a, b, ::Val{N}) where {N}
+    ex = :(a[1] * b(1))
+    for j in 2:N
+        ex = :(muladd_node(a[$j], b($j), $ex))
+    end
     return quote
         $(Expr(:meta, :inline))
-        $(foldl((a, b) -> :($a + $b), terms))
+        $ex
     end
-end
-
-# Similar to `get_node_vars` in Trixi.jl, but without bounds checks on the loads.
-@inline function get_node_vars_inbounds(u, equations, indices...)
-    return SVector(ntuple(@inline(v -> @inbounds(u[v, indices...])), Val(nvariables(equations))))
 end
 
 # TODO: This is going to be deprecated once all the kernels are updated to use 
 # `get_node_vars_inbounds` instead of `get_node_vars`.
 @inline function get_node_vars(u, equations, indices...)
     return SVector(ntuple(@inline(v->u[v, indices...]), Val(nvariables(equations))))
+end
+# Similar to `get_node_vars` in Trixi.jl, but without bounds checks on the loads.
+@inline function get_node_vars_inbounds(u, equations, indices...)
+    return SVector(ntuple(@inline(v -> @inbounds(u[v, indices...])), Val(nvariables(equations))))
 end
 
 # Similar to `get_node_coords(x, equations, solver::DG, indices...)` in Trixi.jl, but we

@@ -67,7 +67,7 @@ function flux_weak_form_shmem_kernel!(du, u, derivative_hat,
     if active
         @inline flux_j(j) = SVector(ntuple(@inline(v -> @inbounds(shmem_flux[v, j, e])),
                                            Val(nvariables(equations))))
-        du_node = unrolled_muladd(@inline(j -> dhat_row[j] * flux_j(j)), Val(N))
+        du_node = unrolled_muladd(dhat_row, flux_j, Val(N))
 
         for v in Base.OneTo(nvariables(equations))
             @inbounds du[v, i, k] = du_node[v]

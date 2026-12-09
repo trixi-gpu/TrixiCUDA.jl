@@ -29,9 +29,23 @@ function init_device()
     end
 end
 
-# Similar to `get_node_vars(u, equations, solver::DG, indices...)` in Trixi.jl, but we 
-# avoid using `solver::DG` as it is not stable on GPU.
-# Note that it also serves a way to allocate array per thread in GPU kernels.
+# f(1) + f(2) + ... + f(N), written out at compile time as one running sum: no loop 
+# to unroll and no tuple of the terms, so the sum stays in registers.
+@generated function unrolled_sum(f, ::Val{N}) where {N}
+    terms = [:(f($j)) for j in 1:N]
+    return quote
+        $(Expr(:meta, :inline))
+        $(foldl((a, b) -> :($a + $b), terms))
+    end
+end
+
+# Similar to `get_node_vars` in Trixi.jl, but without bounds checks on the loads.
+@inline function get_node_vars_inbounds(u, equations, indices...)
+    return SVector(ntuple(@inline(v -> @inbounds(u[v, indices...])), Val(nvariables(equations))))
+end
+
+# TODO: This is going to be deprecated once all the kernels are updated to use 
+# `get_node_vars_inbounds` instead of `get_node_vars`.
 @inline function get_node_vars(u, equations, indices...)
     return SVector(ntuple(@inline(v->u[v, indices...]), Val(nvariables(equations))))
 end

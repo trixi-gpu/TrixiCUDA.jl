@@ -17,23 +17,23 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms, 
 
     derivative_hat = dg.basis.derivative_hat
 
-    thread_per_block = size(du, 1) * size(du, 2)
-    shmem_per_block = (size(du, 2)^2 + size(du, 1) * size(du, 2)) * sizeof(RealT)
-    if thread_per_block <= MAX_THREADS_PER_BLOCK && shmem_per_block <= MAX_SHARED_MEMORY_PER_BLOCK
-        # Go with the optimized version (frequent use)
-        threads = (size(du, 1), size(du, 2), 1)
-        blocks = (size(du, 3), 1, 1)
-        flux_weak_form_kernel = @cuda launch=false flux_weak_form_kernel!(du, u, derivative_hat,
-                                                                          equations, flux)
-        if CUDA.maxthreads(flux_weak_form_kernel) < thread_per_block
-            flux_weak_form_kernel = @cuda(launch=false, maxthreads=thread_per_block,
-                                          flux_weak_form_kernel!(du, u, derivative_hat, equations,
-                                                                 flux))
-        end
-        flux_weak_form_kernel(du, u, derivative_hat, equations, flux;
-                              threads = threads, blocks = blocks, shmem = shmem_per_block)
+    # One thread per node, 128 threads per block filled with whole elements for now.
+    # TODO: Threads per block should be further discussed and optimized by a more general configurator.
+    N = nnodes(dg.basis) # nodes per element per direction
+    E = max(1, fld(128, N)) # elements per block
+
+    # Static shared memory must fit at compile time, so check it before compiling.
+    shmem_per_block = size(du, 1) * N * E * sizeof(RealT)
+    if shmem_per_block <= MAX_SHARED_MEMORY_PER_BLOCK
+        threads = (N, E, 1)
+        blocks = (cld(size(du, 3), E), 1, 1)
+        flux_weak_form_kernel = @cuda launch=false flux_weak_form_shmem_kernel!(du, u,
+                                                                                derivative_hat,
+                                                                                equations, flux,
+                                                                                Val(N), Val(E))
+        flux_weak_form_kernel(du, u, derivative_hat, equations, flux, Val(N), Val(E);
+                              threads = threads, blocks = blocks)
     else
-        # How to optimize when size is large (less common use)?
         flux_arr = similar(u)
 
         flux_kernel = @cuda launch=false flux_kernel!(flux_arr, u, equations, flux)

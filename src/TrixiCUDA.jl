@@ -2,7 +2,7 @@ module TrixiCUDA
 
 # GPU arrays and kernel launches
 import CUDA
-using CUDA: CuArray, CuDynamicSharedArray,
+using CUDA: CuArray, CuStaticSharedArray, CuDynamicSharedArray,
             @cuda, HostKernel, launch_configuration,
             threadIdx, blockIdx, blockDim, sync_threads
 using GPUArraysCore: AbstractGPUArray

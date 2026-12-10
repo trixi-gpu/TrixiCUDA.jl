@@ -24,7 +24,7 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms, 
 
     # Static shared memory must fit at compile time, so check it before compiling.
     shmem_per_block = size(du, 1) * N * E * sizeof(RealT)
-    if shmem_per_block <= MAX_SHARED_MEMORY_PER_BLOCK
+    if shmem_per_block <= STATIC_MAX_SHARED_MEMORY_PER_BLOCK
         threads = (N, E, 1)
         blocks = (cld(size(du, 3), E), 1, 1)
         flux_weak_form_kernel = @cuda launch=false flux_weak_form_shmem_kernel!(du, u,
@@ -59,7 +59,7 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms::
 
     thread_per_block = size(du, 2)
     shmem_per_block = (size(du, 2)^2 + size(du, 1) * size(du, 2)) * sizeof(RealT)
-    if thread_per_block <= MAX_THREADS_PER_BLOCK && shmem_per_block <= MAX_SHARED_MEMORY_PER_BLOCK
+    if thread_per_block <= STATIC_MAX_THREADS_PER_BLOCK && shmem_per_block <= STATIC_MAX_SHARED_MEMORY_PER_BLOCK
         # Go with the optimized version (frequent use)
         threads = (1, size(du, 2), 1)
         blocks = (size(du, 3), 1, 1)
@@ -100,7 +100,7 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms::
 
     thread_per_block = size(du, 2)
     shmem_per_block = (size(du, 2)^2 + size(du, 1) * size(du, 2)) * sizeof(RealT)
-    if thread_per_block <= MAX_THREADS_PER_BLOCK && shmem_per_block <= MAX_SHARED_MEMORY_PER_BLOCK
+    if thread_per_block <= STATIC_MAX_THREADS_PER_BLOCK && shmem_per_block <= STATIC_MAX_SHARED_MEMORY_PER_BLOCK
         # Go with the optimized version (frequent use)
         threads = (1, size(du, 2), 1)
         blocks = (size(du, 3), 1, 1)
@@ -153,7 +153,7 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms::
     thread_per_block = size(du, 2)
     shmem_per_block = (size(du, 2)^2 + size(du, 1) * (size(du, 2) + 1) +
                        size(du, 1) * size(du, 2)) * sizeof(RealT)
-    if thread_per_block <= MAX_THREADS_PER_BLOCK && shmem_per_block <= MAX_SHARED_MEMORY_PER_BLOCK
+    if thread_per_block <= STATIC_MAX_THREADS_PER_BLOCK && shmem_per_block <= STATIC_MAX_SHARED_MEMORY_PER_BLOCK
         # Go with the optimized version (frequent use)
         threads = (1, size(du, 2), 1)
         blocks = (size(du, 3), 1, 1)
@@ -216,7 +216,7 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms::
     thread_per_block = size(du, 2)
     shmem_per_block = (size(du, 2)^2 + size(du, 1) * (size(du, 2) + 1) * 2 +
                        size(du, 1) * size(du, 2)) * sizeof(RealT)
-    if thread_per_block <= MAX_THREADS_PER_BLOCK && shmem_per_block <= MAX_SHARED_MEMORY_PER_BLOCK
+    if thread_per_block <= STATIC_MAX_THREADS_PER_BLOCK && shmem_per_block <= STATIC_MAX_SHARED_MEMORY_PER_BLOCK
         # Go with the optimized version (frequent use)
         threads = (1, size(du, 2), 1)
         blocks = (size(du, 3), 1, 1)

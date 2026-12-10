@@ -2,7 +2,6 @@ include("configurators.jl")
 include("ptx_wrapper.jl")
 include("timer.jl")
 
-# Initialize the device properties
 function init_device()
     try
         # Consider single GPU for now
@@ -36,7 +35,12 @@ function init_device()
     end
 end
 
-@inline muladd_node(s, x, y) = SVector(ntuple(@inline(v -> muladd(s, x[v], y[v])), Val(length(x))))
+@inline function shmem_elements(nodes, nvars, nslabs, RealT)
+    bytes = nvars * nodes * nslabs * sizeof(RealT)
+    E = min(max(1, fld(128, nodes)), # a temporary value for threads per block
+            fld(STATIC_MAX_SHARED_MEMORY_PER_BLOCK, bytes))
+    return (nodes <= STATIC_MAX_THREADS_PER_BLOCK && E >= 1) ? E : nothing
+end
 
 # Sum a[j] * b(j) as a chain of fused multiply-adds in the order of CPU kernels (`@muladd`). 
 # A plain sum is equally accurate; this order makes the GPU round like the CPU.
@@ -45,7 +49,7 @@ end
 @generated function unrolled_muladd(a, b, ::Val{N}) where {N}
     ex = :(a[1] * b(1))
     for j in 2:N
-        ex = :(muladd_node(a[$j], b($j), $ex))
+        ex = :(muladd.(a[$j], b($j), $ex))
     end
     return quote
         $(Expr(:meta, :inline))

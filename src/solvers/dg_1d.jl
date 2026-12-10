@@ -23,7 +23,7 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms, 
     E = shmem_elements(N, nvariables(equations), 1, RealT) # elements per block
 
     if E !== nothing
-        @cuda(threads=(N, E, 1), blocks=cld(size(du, 3), E), maxthreads=N * E,
+        @cuda(threads=(N, E, 1), blocks=cld(size(du, 3), E), maxthreads=N*E,
               flux_weak_form_shmem_kernel!(du, u, derivative_hat, equations, flux, Val(N), Val(E)))
     else
         @warn "One element with N = $N nodes per direction does not fit into a block; " *

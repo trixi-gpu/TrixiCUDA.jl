@@ -17,23 +17,18 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{2}, nonconservative_terms, 
 
     derivative_hat = dg.basis.derivative_hat
 
-    thread_per_block = size(du, 1) * size(du, 2)^2
-    shmem_per_block = (size(du, 2)^2 + size(du, 1) * 2 * size(du, 2)^2) * sizeof(RealT)
-    if thread_per_block <= STATIC_MAX_THREADS_PER_BLOCK && shmem_per_block <= STATIC_MAX_SHARED_MEMORY_PER_BLOCK
-        # Go with the optimized version (frequent use)
-        threads = (size(du, 1), size(du, 2)^2, 1)
-        blocks = (size(du, 4), 1, 1)
-        flux_weak_form_kernel = @cuda launch=false flux_weak_form_kernel!(du, u, derivative_hat,
-                                                                          equations, flux)
-        if CUDA.maxthreads(flux_weak_form_kernel) < thread_per_block
-            flux_weak_form_kernel = @cuda(launch=false, maxthreads=thread_per_block,
-                                          flux_weak_form_kernel!(du, u, derivative_hat, equations,
-                                                                 flux))
-        end
-        flux_weak_form_kernel(du, u, derivative_hat, equations, flux;
-                              threads = threads, blocks = blocks, shmem = shmem_per_block)
+    # TODO: Threads per block should be discussed and optimized by a more general configurator.
+
+    N = nnodes(dg.basis) # nodes per element per direction
+    E = shmem_elements(N^2, nvariables(equations), 2, RealT) # 2 slabs: one per flux direction
+
+    if E !== nothing
+        @cuda threads=(N, N, E) blocks=cld(size(du, 4), E) maxthreads=N^2 * E flux_weak_form_shmem_kernel!(
+            du, u, derivative_hat, equations, flux, Val(N), Val(E))
     else
-        # How to optimize when size is large (less common use)?
+        @warn "One element with N = $N nodes per direction does not fit into a block; " *
+              "using the unoptimized kernels." maxlog = 1
+
         flux_arr1 = similar(u)
         flux_arr2 = similar(u)
 

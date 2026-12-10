@@ -17,23 +17,18 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms, 
 
     derivative_hat = dg.basis.derivative_hat
 
-    # One thread per node, 128 threads per block filled with whole elements for now.
-    # TODO: Threads per block should be further discussed and optimized by a more general configurator.
-    N = nnodes(dg.basis) # nodes per element per direction
-    E = max(1, fld(128, N)) # elements per block
+    # TODO: Threads per block should be discussed and optimized by a more general configurator.
 
-    # Static shared memory must fit at compile time, so check it before compiling.
-    shmem_per_block = size(du, 1) * N * E * sizeof(RealT)
-    if shmem_per_block <= STATIC_MAX_SHARED_MEMORY_PER_BLOCK
-        threads = (N, E, 1)
-        blocks = (cld(size(du, 3), E), 1, 1)
-        flux_weak_form_kernel = @cuda launch=false flux_weak_form_shmem_kernel!(du, u,
-                                                                                derivative_hat,
-                                                                                equations, flux,
-                                                                                Val(N), Val(E))
-        flux_weak_form_kernel(du, u, derivative_hat, equations, flux, Val(N), Val(E);
-                              threads = threads, blocks = blocks)
+    N = nnodes(dg.basis) # nodes per element per direction
+    E = shmem_elements(N, nvariables(equations), 1, RealT) # elements per block
+
+    if E !== nothing
+        @cuda threads=(N, E, 1) blocks=cld(size(du, 3), E) maxthreads=N * E flux_weak_form_shmem_kernel!(
+            du, u, derivative_hat, equations, flux, Val(N), Val(E))
     else
+        @warn "One element with N = $N nodes per direction does not fit into a block; " *
+              "using the unoptimized kernels." maxlog = 1
+
         flux_arr = similar(u)
 
         flux_kernel = @cuda launch=false flux_kernel!(flux_arr, u, equations, flux)

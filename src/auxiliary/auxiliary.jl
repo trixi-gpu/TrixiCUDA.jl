@@ -42,18 +42,18 @@ end
     return (nodes <= STATIC_MAX_THREADS_PER_BLOCK && E >= 1) ? E : nothing
 end
 
-# Sum a[j] * b(j) as a chain of fused multiply-adds in the order of CPU kernels (`@muladd`). 
-# A plain sum is equally accurate; this order makes the GPU round like the CPU.
+# Sum a[j] * b(j) as a fixed chain of fused multiply-adds, so that result is deterministic. 
+# One statement per step: nested `muladd.` calls would fuse into one broadcast that fails to 
+# compile for the GPU with many terms.
 # TODO: Switch back to a plain sum once `@test_approx` uses an absolute tolerance (`atol`);
 # without it, results that cancel to almost zero fail on one-step rounding differences.
 @generated function unrolled_muladd(a, b, ::Val{N}) where {N}
-    ex = :(a[1] * b(1))
-    for j in 2:N
-        ex = :(muladd.(a[$j], b($j), $ex))
-    end
+    steps = [:(acc = muladd.(a[$j], b($j), acc)) for j in 2:N]
     return quote
         $(Expr(:meta, :inline))
-        $ex
+        acc = a[1] * b(1)
+        $(steps...)
+        return acc
     end
 end
 

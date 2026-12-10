@@ -17,14 +17,13 @@ end
     # Trixi settings and CPU execution
     log_info_block("Trixi and CPU configuration",
                    ["Trixi version" => pkgversion(Trixi),
-                    "CPU threads" => Threads.nthreads(),
-                    "Log function" => Trixi._PREFERENCE_LOG,
-                    "Square root function" => Trixi._PREFERENCE_SQRT,
-                    "LoopVectorization" => Trixi._PREFERENCE_LOOPVECTORIZATION,
-                    "Threading" => Trixi._PREFERENCE_THREADING,
-                    "Timer bars" => Trixi._PREFERENCE_TIMER_BARS])
+                       "CPU threads" => Threads.nthreads(),
+                       "Log function" => Trixi._PREFERENCE_LOG,
+                       "Square root function" => Trixi._PREFERENCE_SQRT,
+                       "LoopVectorization" => Trixi._PREFERENCE_LOOPVECTORIZATION,
+                       "Threading" => Trixi._PREFERENCE_THREADING,
+                       "Timer bars" => Trixi._PREFERENCE_TIMER_BARS])
     println()
-    
     # Maybe TrixiShallowWater configurations are also needed here.
     # This will be implemented in the future if necessary.
 
@@ -33,11 +32,11 @@ end
     cc = CUDA.capability(device)
     log_info_block("TrixiCUDA and GPU information",
                    ["TrixiCUDA version" => pkgversion(TrixiCUDA),
-                    "GPU" => CUDA.name(device),
-                    "Compute capability" => "$(cc.major).$(cc.minor)",
-                    "Streaming multiprocessors" => TrixiCUDA.MULTIPROCESSOR_COUNT,
-                    "Max threads per block" => TrixiCUDA.STATIC_MAX_THREADS_PER_BLOCK,
-                    "Max shared memory per block" => "$(TrixiCUDA.STATIC_MAX_SHARED_MEMORY_PER_BLOCK ÷ 1024) KB"])
+                       "GPU" => CUDA.name(device),
+                       "Compute capability" => "$(cc.major).$(cc.minor)",
+                       "Streaming multiprocessors" => TrixiCUDA.MULTIPROCESSOR_COUNT,
+                       "Max threads per block" => TrixiCUDA.STATIC_MAX_THREADS_PER_BLOCK,
+                       "Max shared memory per block" => "$(TrixiCUDA.STATIC_MAX_SHARED_MEMORY_PER_BLOCK ÷ 1024) KB"])
     println()
 
     # CUDA driver, toolkit, Julia and device versions

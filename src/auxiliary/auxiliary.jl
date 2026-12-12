@@ -2,38 +2,86 @@ include("configurators.jl")
 include("ptx_wrapper.jl")
 include("timer.jl")
 
-# Initialize the device properties
 function init_device()
     try
         # Consider single GPU for now
-        # TODO: Consider multiple GPUs later
+        # TODO: Consider running the package on multiple GPUs later.
         device = CUDA.device()
 
         # Get the device properties
         global MULTIPROCESSOR_COUNT = CUDA.attribute(device, CUDA.DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT)
-        global MAX_THREADS_PER_BLOCK = CUDA.attribute(device, CUDA.DEVICE_ATTRIBUTE_MAX_THREADS_PER_BLOCK)
-        global MAX_SHARED_MEMORY_PER_BLOCK = CUDA.attribute(device, CUDA.DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK)
+
+        # The kernels assume fixed launch limits (see `STATIC_WARP_SIZE`, `STATIC_MAX_THREADS_PER_BLOCK`
+        # and `STATIC_MAX_SHARED_MEMORY_PER_BLOCK`); warn if the device reports different ones.
+        warp_size = CUDA.warpsize(device)
+        if warp_size != STATIC_WARP_SIZE
+            @warn "The device has a warp size of $warp_size, but the GPU kernels of TrixiCUDA " *
+                  "assume $STATIC_WARP_SIZE. Kernels still run correctly, but their blocks may " *
+                  "use the warp lanes less fully than intended."
+        end
+        max_threads = CUDA.attribute(device, CUDA.DEVICE_ATTRIBUTE_MAX_THREADS_PER_BLOCK)
+        if max_threads != STATIC_MAX_THREADS_PER_BLOCK
+            @warn "The device supports at most $max_threads threads per block, but the GPU kernels " *
+                  "of TrixiCUDA assume $STATIC_MAX_THREADS_PER_BLOCK. Kernel launches may fail, or " *
+                  "some cases may run on slower fallback kernels."
+        end
+        max_shmem = CUDA.attribute(device, CUDA.DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK)
+        if max_shmem != STATIC_MAX_SHARED_MEMORY_PER_BLOCK
+            @warn "The device supports at most $max_shmem bytes of shared memory per block, but the GPU " *
+                  "kernels of TrixiCUDA assume $STATIC_MAX_SHARED_MEMORY_PER_BLOCK. Kernel launches may " *
+                  "fail, or some cases may run on slower fallback kernels."
+        end
     catch e
-        # Handle the errors
         if e isa CUDA.CuError
             println("Error initializing device: ", e.msg)
             println("Ensure a CUDA-enabled GPU is available and properly configured.")
         else
             println("An unexpected error occurred: ", e)
         end
-
-        # Fall back to set default values
-        global MULTIPROCESSOR_COUNT = 0
-        global MAX_THREADS_PER_BLOCK = 0
-        global MAX_SHARED_MEMORY_PER_BLOCK = 0
     end
 end
 
-# Similar to `get_node_vars(u, equations, solver::DG, indices...)` in Trixi.jl, but we 
-# avoid using `solver::DG` as it is not stable on GPU.
-# Note that it also serves a way to allocate array per thread in GPU kernels.
+Base.@assume_effects :foldable function shmem_elements(nodes, nvars, nslabs, RealT, max_layout)
+    bytes = nvars * nodes * nslabs * sizeof(RealT) # shared memory per element
+    max_E = min(fld(STATIC_MAX_THREADS_PER_BLOCK, nodes), # threads per block
+                fld(STATIC_MAX_SHARED_MEMORY_PER_BLOCK, bytes), # shared memory per block
+                max(1, fld(STATIC_MAX_PACKED_THREADS_PER_BLOCK, nodes)), # block size (never below one element)
+                max_layout) # thread shape
+    max_E >= 1 || return nothing # not even one element fits
+
+    best_E, best_use = 1, 0.0
+    for E in 1:max_E
+        lanes = STATIC_WARP_SIZE * cld(nodes * E, STATIC_WARP_SIZE) # lanes per block
+        use = nodes * E / lanes
+        lanes >= STATIC_MIN_THREADS_PER_BLOCK && use >= MIN_LANE_USE && return E
+        use > best_use && ((best_E, best_use) = (E, use))
+    end
+    return best_E
+end
+
+# Sum a[j] * b(j) as a fixed chain of fused multiply-adds, so that result is deterministic. 
+# One statement per step: nested `muladd.` calls would fuse into one broadcast that fails to 
+# compile for the GPU with many terms.
+# TODO: Switch back to a plain sum once `@test_approx` uses an absolute tolerance (`atol`);
+# without it, results that cancel to almost zero fail on one-step rounding differences.
+@generated function unrolled_muladd(a, b, ::Val{N}) where {N}
+    steps = [:(acc = muladd.(a[$j], b($j), acc)) for j in 2:N]
+    return quote
+        $(Expr(:meta, :inline))
+        acc = a[1] * b(1)
+        $(steps...)
+        return acc
+    end
+end
+
+# TODO: This is going to be deprecated once all the kernels are updated to use 
+# `get_node_vars_inbounds` instead of `get_node_vars`.
 @inline function get_node_vars(u, equations, indices...)
     return SVector(ntuple(@inline(v->u[v, indices...]), Val(nvariables(equations))))
+end
+# Similar to `get_node_vars` in Trixi.jl, but without bounds checks on the loads.
+@inline function get_node_vars_inbounds(u, equations, indices...)
+    return SVector(ntuple(@inline(v -> @inbounds(u[v, indices...])), Val(nvariables(equations))))
 end
 
 # Similar to `get_node_coords(x, equations, solver::DG, indices...)` in Trixi.jl, but we

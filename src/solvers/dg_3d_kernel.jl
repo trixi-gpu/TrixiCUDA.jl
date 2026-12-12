@@ -61,60 +61,59 @@ function weak_form_kernel!(du, derivative_hat, flux_arr1, flux_arr2, flux_arr3)
     return nothing
 end
 
-# Kernel for calculating volume integrals with weak form using shared memory
-function flux_weak_form_kernel!(du, u, derivative_hat,
-                                equations::AbstractEquations{3}, flux::Any)
-    # Set tile width
-    tile_width = size(du, 2)
-    offset = 0 # offset bytes for shared memory
+# Kernel for calculating volume integrals with weak form using shared memory.
+# Shape: one thread per node, multiple elements per block (one element per block for large N).
+function flux_weak_form_shmem_kernel!(du, u, derivative_hat,
+                                      equations::AbstractEquations{3}, flux::Any,
+                                      ::Val{N}, ::Val{E}) where {N, E}
+    # E: elements per block, N: nodes per element per direction.
+    # The shared buffer has a compile-time size, one slab per flux direction (last index).
+    shmem_flux = CuStaticSharedArray(eltype(du), (nvariables(equations), N, N, N, E, 3))
 
-    # Allocate dynamic shared memory
-    shmem_dhat = CuDynamicSharedArray(eltype(du), (tile_width, tile_width))
-    offset += sizeof(eltype(du)) * tile_width^2
-    shmem_flux = CuDynamicSharedArray(eltype(du),
-                                      (size(du, 1), tile_width, tile_width, tile_width, 3), offset)
+    # Node (i, j, k) and element slot e in the block; thread index z carries both k and e
+    i, j = threadIdx().x, threadIdx().y
+    k = (threadIdx().z - 1) % N + 1
+    e = (threadIdx().z - 1) ÷ N + 1
+    element = (blockIdx().x - 1) * E + e # global element
+    active = element <= size(du, 5) # the last block may be partially filled
 
-    # Get thread and block indices only we need save registers
-    tx, ty = threadIdx().x, threadIdx().y
-    k = blockIdx().x
-    ty1 = div(ty - 1, tile_width^2) + 1
-    ty2 = div(rem(ty - 1, tile_width^2), tile_width) + 1
-    ty3 = rem(rem(ty - 1, tile_width^2), tile_width) + 1
+    # Load early so that its latency overlaps the flux work.
+    dhat_i = SVector(ntuple(@inline(l -> @inbounds(derivative_hat[i, l])), Val(N)))
+    dhat_j = SVector(ntuple(@inline(l -> @inbounds(derivative_hat[j, l])), Val(N)))
+    dhat_k = SVector(ntuple(@inline(l -> @inbounds(derivative_hat[k, l])), Val(N)))
 
-    # Tile the computation (restrict to one tile here)
-    value = zero(eltype(du))
-
-    # Load global `derivative_hat` into shared memory
-    # Transposed load
-    @inbounds shmem_dhat[ty1, ty2] = derivative_hat[ty2, ty1]
-
-    # Compute flux values
-    u_node = get_node_vars(u, equations, ty1, ty2, ty3, k)
-    flux_node1 = flux(u_node, 1, equations)
-    flux_node2 = flux(u_node, 2, equations)
-    flux_node3 = flux(u_node, 3, equations)
-
-    @inbounds begin
-        shmem_flux[tx, ty1, ty2, ty3, 1] = flux_node1[tx]
-        shmem_flux[tx, ty1, ty2, ty3, 2] = flux_node2[tx]
-        shmem_flux[tx, ty1, ty2, ty3, 3] = flux_node3[tx]
+    # Evaluate the fluxes once per node and share them within the element.
+    if active
+        u_node = get_node_vars_inbounds(u, equations, i, j, k, element)
+        flux_node1 = flux(u_node, 1, equations)
+        flux_node2 = flux(u_node, 2, equations)
+        flux_node3 = flux(u_node, 3, equations)
+        for v in Base.OneTo(nvariables(equations))
+            @inbounds begin
+                shmem_flux[v, i, j, k, e, 1] = flux_node1[v]
+                shmem_flux[v, i, j, k, e, 2] = flux_node2[v]
+                shmem_flux[v, i, j, k, e, 3] = flux_node3[v]
+            end
+        end
     end
-
     sync_threads()
 
-    # Loop within one block to get weak form
-    # TODO: Avoid potential bank conflicts
-    for thread in 1:tile_width
-        @inbounds value += shmem_dhat[thread, ty1] * shmem_flux[tx, thread, ty2, ty3, 1] +
-                           shmem_dhat[thread, ty2] * shmem_flux[tx, ty1, thread, ty3, 2] +
-                           shmem_dhat[thread, ty3] * shmem_flux[tx, ty1, ty2, thread, 3]
+    # Apply the derivative matrix to the shared fluxes of the element in each direction.
+    if active
+        @inline flux1_l(l) = SVector(ntuple(@inline(v -> @inbounds(shmem_flux[v, l, j, k, e, 1])),
+                                            Val(nvariables(equations))))
+        @inline flux2_l(l) = SVector(ntuple(@inline(v -> @inbounds(shmem_flux[v, i, l, k, e, 2])),
+                                            Val(nvariables(equations))))
+        @inline flux3_l(l) = SVector(ntuple(@inline(v -> @inbounds(shmem_flux[v, i, j, l, e, 3])),
+                                            Val(nvariables(equations))))
+        du_node = unrolled_muladd(dhat_i, flux1_l, Val(N)) + # x-direction
+                  unrolled_muladd(dhat_j, flux2_l, Val(N)) + # y-direction
+                  unrolled_muladd(dhat_k, flux3_l, Val(N))   # z-direction
+
+        for v in Base.OneTo(nvariables(equations))
+            @inbounds du[v, i, j, k, element] = du_node[v]
+        end
     end
-
-    # Synchronization is not needed here if we use only one tile
-    # sync_threads()
-
-    # Finalize the weak form
-    @inbounds du[tx, ty1, ty2, ty3, k] = value
 
     return nothing
 end

@@ -19,8 +19,9 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{3}, nonconservative_terms, 
 
     # TODO: Threads per block should be discussed and optimized by a more general configurator.
 
+    # 3D shape: threads (N, N, N * E)
     N = nnodes(dg.basis) # nodes per element per direction
-    E = shmem_elements(N^3, nvariables(equations), 3, RealT) # 3 slabs: one per flux direction
+    E = shmem_elements(N^3, nvariables(equations), 3, RealT, fld(64, N)) # elements per block
 
     if E !== nothing
         @cuda(threads=(N, N, N*E), blocks=cld(size(du, 5), E), maxthreads=N^3*E,

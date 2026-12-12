@@ -51,24 +51,22 @@ import Trixi: get_nodes, nnodes, polydeg, eachnode, SolutionAnalyzer,
               create_cache_indicator, mesh_equations_solver_cache, wrap_array, wrap_array_native,
               integrate, integrate_via_indices, calc_error_norms, analyze_integrals, max_dt
 
-# Number of SMs of the device, set by `__init__()` (0 if no device is available).
+# Number of streaming multiprocessors (SMs) on the device, set in `init_device`
 MULTIPROCESSOR_COUNT::Int = 0
 
-# Launch limits assumed by the shared-memory kernels when they are compiled. Their launch shapes
-# and static shared buffers are chosen from these constants (not from the queried device limits),
-# so that the shapes are compile-time constants.
-#
-# - Threads per block: 1024 on every compute capability since 2.0 (512 before), up to the
-#   current 12.x.
-# - Static shared memory per block: 48 KB on every compute capability since 2.0. Newer GPUs
-#   allow more per block (e.g. 99 KB on CC 8.6/8.9, 227 KB on CC 9.0), but only as dynamic 
-#   shared emory with an explicit opt-in; statically sized arrays (`CuStaticSharedArray`) 
-#   stay at 48 KB.
-#
-# These limits have held for every architecture so far, but NVIDIA could change them for a future
-# compute capability. `__init__()` compares them with the device's limits and warns on a mismatch.
-const STATIC_MAX_THREADS_PER_BLOCK = 1024
-const STATIC_MAX_SHARED_MEMORY_PER_BLOCK = 49152 # bytes (48 KB * 1024 bytes/KB)
+# Hardware limits, fixed at compile time so that launch shapes fold to constants;
+# `init_device` warns if the device reports different values
+const STATIC_WARP_SIZE = 32 # threads per warp
+const STATIC_MAX_THREADS_PER_BLOCK = 1024 # threads per block
+const STATIC_MAX_SHARED_MEMORY_PER_BLOCK = 48 * 1024 # bytes of static shared memory per block
+
+# Block sizes for kernels that pack several elements into one block (`shmem_elements`):
+# smallest block that can fill an SM, max threads ÷ max blocks per SM
+const STATIC_MIN_THREADS_PER_BLOCK = 64
+# largest block that leaves every thread all 255 registers under `maxthreads` (8 warps)
+const STATIC_MAX_PACKED_THREADS_PER_BLOCK = 256
+# least share of a block's warp lanes that must do work
+const MIN_LANE_USE = 0.97
 
 # Include other source files
 include("auxiliary/auxiliary.jl")

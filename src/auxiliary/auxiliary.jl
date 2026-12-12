@@ -11,8 +11,14 @@ function init_device()
         # Get the device properties
         global MULTIPROCESSOR_COUNT = CUDA.attribute(device, CUDA.DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT)
 
-        # The kernels assume fixed launch limits (see `STATIC_MAX_THREADS_PER_BLOCK` and
-        # `STATIC_MAX_SHARED_MEMORY_PER_BLOCK`); warn if the device reports different ones.
+        # The kernels assume fixed launch limits (see `STATIC_WARP_SIZE`, `STATIC_MAX_THREADS_PER_BLOCK`
+        # and `STATIC_MAX_SHARED_MEMORY_PER_BLOCK`); warn if the device reports different ones.
+        warp_size = CUDA.warpsize(device)
+        if warp_size != STATIC_WARP_SIZE
+            @warn "The device has a warp size of $warp_size, but the GPU kernels of TrixiCUDA " *
+                  "assume $STATIC_WARP_SIZE. Kernels still run correctly, but their blocks may " *
+                  "use the warp lanes less fully than intended."
+        end
         max_threads = CUDA.attribute(device, CUDA.DEVICE_ATTRIBUTE_MAX_THREADS_PER_BLOCK)
         if max_threads != STATIC_MAX_THREADS_PER_BLOCK
             @warn "The device supports at most $max_threads threads per block, but the GPU kernels " *
@@ -35,11 +41,22 @@ function init_device()
     end
 end
 
-@inline function shmem_elements(nodes, nvars, nslabs, RealT)
-    bytes = nvars * nodes * nslabs * sizeof(RealT)
-    E = min(max(1, fld(128, nodes)), # a temporary value for threads per block
-            fld(STATIC_MAX_SHARED_MEMORY_PER_BLOCK, bytes))
-    return (nodes <= STATIC_MAX_THREADS_PER_BLOCK && E >= 1) ? E : nothing
+Base.@assume_effects :foldable function shmem_elements(nodes, nvars, nslabs, RealT, max_layout)
+    bytes = nvars * nodes * nslabs * sizeof(RealT) # shared memory per element
+    max_E = min(fld(STATIC_MAX_THREADS_PER_BLOCK, nodes), # threads per block
+                fld(STATIC_MAX_SHARED_MEMORY_PER_BLOCK, bytes), # shared memory per block
+                max(1, fld(STATIC_MAX_PACKED_THREADS_PER_BLOCK, nodes)), # block size (never below one element)
+                max_layout) # thread shape
+    max_E >= 1 || return nothing # not even one element fits
+
+    best_E, best_use = 1, 0.0
+    for E in 1:max_E
+        lanes = STATIC_WARP_SIZE * cld(nodes * E, STATIC_WARP_SIZE) # lanes per block
+        use = nodes * E / lanes
+        lanes >= STATIC_MIN_THREADS_PER_BLOCK && use >= MIN_LANE_USE && return E
+        use > best_use && ((best_E, best_use) = (E, use))
+    end
+    return best_E
 end
 
 # Sum a[j] * b(j) as a fixed chain of fused multiply-adds, so that result is deterministic. 

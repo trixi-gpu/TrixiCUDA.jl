@@ -72,25 +72,3 @@ macro test_approx(expr)
         end
     end
 end
-
-# Macro to test the exact equality of two arrays, which can be from the CPU, GPU, 
-# or a combination of both
-macro test_equal(expr)
-    # Parse the expression and check that it is of the form 
-    # @test_equal (array1, array2)
-    if expr.head != :tuple || length(expr.args) != 2
-        error("Incorrect usage. Expected syntax: @test_approx(array1, array2)")
-    end
-
-    quote
-        local array1 = $esc(expr.args[1])
-        local array2 = $esc(expr.args[2])
-
-        # Convert to arrays to avoid using CUDA.@allowscalar 
-        # to access the elements of some arrays
-        local _array1 = Array(array1)
-        local _array2 = Array(array2)
-
-        @test _array1 == _array2
-    end
-end

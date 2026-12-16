@@ -5,10 +5,10 @@ const TSPAN = (0.0, 1.0)
 
 # One side of a comparison (CPU reference or GPU): the parts of the semidiscretization that the
 # RHS stages use, the time at which they are evaluated, and wrapped `u` and `du` arrays.
-function rhs_state(semi, u_ode, wrap_array, t)
+function rhs_state(semi, u_ode, du_ode, wrap_array, t)
     (; mesh, equations, solver, cache, boundary_conditions, source_terms) = semi
     u = wrap_array(u_ode, mesh, equations, solver, cache)
-    du = wrap_array(similar(u_ode), mesh, equations, solver, cache)
+    du = wrap_array(du_ode, mesh, equations, solver, cache)
     return (; u, du, t, mesh, equations, solver, cache, boundary_conditions, source_terms)
 end
 
@@ -101,22 +101,32 @@ end
 function test_rhs(case)
     semi, semi_gpu = semidiscretizations(; case.build()...)
     t = first(TSPAN)
-    cpu = rhs_state(semi, copy(semidiscretize(semi, TSPAN).u0), Trixi.wrap_array, t)
-    gpu = rhs_state(semi_gpu, copy(semidiscretizeGPU(semi_gpu, TSPAN).u0), TrixiCUDA.wrap_array, t)
+    u_ode = copy(semidiscretize(semi, TSPAN).u0)
+    du_ode = similar(u_ode)
+    u_ode_gpu = copy(semidiscretizeGPU(semi_gpu, TSPAN).u0)
+    du_ode_gpu = similar(u_ode_gpu)
 
-    @testset "initial state" begin
-        @test gpu_matches_cpu(gpu.u, cpu.u)
-    end
+    # Keep the CPU vectors alive: without this, a garbage collection during the stages frees
+    # them while the wrapped `u` and `du` still point into their memory (`TrixiCUDA.wrap_array`
+    # returns the `CuArray` itself, so the GPU vectors need no preserving).
+    GC.@preserve u_ode du_ode begin
+        cpu = rhs_state(semi, u_ode, du_ode, Trixi.wrap_array, t)
+        gpu = rhs_state(semi_gpu, u_ode_gpu, du_ode_gpu, TrixiCUDA.wrap_array, t)
 
-    # `du` starts undefined and Trixi's volume integral adds to it, so zero the CPU copy first.
-    Trixi.set_zero!(cpu.du, cpu.solver, cpu.cache)
-    for stage in RHS_STAGES
-        ndims(cpu.mesh) in stage.dims || continue
-        stage.gpu(gpu)
-        stage.cpu(cpu)
-        @testset "$(stage.name)" begin
-            for (gpu_output, cpu_output) in zip(stage.outputs(gpu), stage.outputs(cpu))
-                @test gpu_matches_cpu(gpu_output, cpu_output)
+        @testset "initial state" begin
+            @test gpu_matches_cpu(gpu.u, cpu.u)
+        end
+
+        # `du` starts undefined and Trixi's volume integral adds to it, so zero the CPU copy first.
+        Trixi.set_zero!(cpu.du, cpu.solver, cpu.cache)
+        for stage in RHS_STAGES
+            ndims(cpu.mesh) in stage.dims || continue
+            stage.gpu(gpu)
+            stage.cpu(cpu)
+            @testset "$(stage.name)" begin
+                for (gpu_output, cpu_output) in zip(stage.outputs(gpu), stage.outputs(cpu))
+                    @test gpu_matches_cpu(gpu_output, cpu_output)
+                end
             end
         end
     end

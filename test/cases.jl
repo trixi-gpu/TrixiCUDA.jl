@@ -9,9 +9,9 @@ const TEST_CASES = [(; name = string(splitext(basename(file))[1], "_", d, "d"), 
 # Build the CPU reference and the GPU semidiscretization from one case configuration. Both share
 # the mesh and every component of the configuration, so the only difference is the backend.
 function semidiscretizations(; equations, initial_condition, coordinates_min, coordinates_max,
-                            initial_refinement_level, periodicity, polydeg, surface_flux,
-                            volume_integral, boundary_conditions, source_terms,
-                            refinement_patches = ())
+                             initial_refinement_level, periodicity, polydeg, surface_flux,
+                             volume_integral, boundary_conditions, source_terms,
+                             refinement_patches = ())
     mesh = TreeMesh(coordinates_min, coordinates_max; initial_refinement_level, refinement_patches, periodicity)
     solver = DGSEM(; polydeg, surface_flux, volume_integral)
     solver_gpu = DGSEMGPU(; polydeg, surface_flux, volume_integral)

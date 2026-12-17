@@ -4,6 +4,14 @@ using Test
 import CUDA
 CUDA.allowscalar(false)
 
+include("cases.jl")
+include("rhs_stages.jl")
+
+# Run a subset with `Pkg.test(test_args = ["euler", "2d"])`: only cases whose names contain every
+# argument are tested. Without arguments, all cases run.
+const SELECTED_CASES = filter(case -> all(arg -> occursin(arg, case.name), ARGS), TEST_CASES)
+isempty(SELECTED_CASES) && error("No test case matches $(ARGS)")
+
 function log_info_block(title, rows)
     width = maximum(row -> length(first(row)), rows) + 2 # longest label, colon and one space
     lines = ["  " * rpad(label * ":", width) * string(value) for (label, value) in rows]
@@ -24,8 +32,6 @@ end
                        "Threading" => Trixi._PREFERENCE_THREADING,
                        "Timer bars" => Trixi._PREFERENCE_TIMER_BARS])
     println()
-    # Maybe TrixiShallowWater configurations are also needed here.
-    # This will be implemented in the future if necessary.
 
     # TrixiCUDA settings and GPU hardware
     device = CUDA.device()
@@ -42,14 +48,13 @@ end
     # CUDA driver, toolkit, Julia and device versions
     CUDA.versioninfo()
 
-    # Run tests 
-    @info "Starting TrixiCUDA test suite..."
-    for (dim, path) in [("1D", "./tree_dgsem_1d/tree_dgsem_1d.jl"),
-            ("2D", "./tree_dgsem_2d/tree_dgsem_2d.jl"),
-            ("3D", "./tree_dgsem_3d/tree_dgsem_3d.jl")]
-        @info "Running tests of $dim discontinuous Galerkin spectral element method with tree mesh on GPU..."
-        @time include(path)
-        @info "Completed tests of $dim discontinuous Galerkin spectral element method with tree mesh on GPU..."
+    @info "Testing $(length(SELECTED_CASES)) of $(length(TEST_CASES)) cases: GPU RHS stages against Trixi on the CPU"
+    @testset "$(case.name)" for case in SELECTED_CASES
+        # Log each case so that a crash or hang in CI points to the case that caused it.
+        @info "Testing $(case.name)"
+        test_rhs(case)
+        # Free the case's GPU memory before the next one.
+        GC.gc(true)
+        CUDA.reclaim()
     end
-    @info "All TrixiCUDA tests completed successfully"
 end

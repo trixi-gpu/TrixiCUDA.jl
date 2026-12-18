@@ -106,9 +106,9 @@ function flux_weak_form_shmem_kernel!(du, u, derivative_hat,
                                             Val(nvariables(equations))))
         @inline flux3_l(l) = SVector(ntuple(@inline(v -> @inbounds(shmem_flux[v, i, j, l, e, 3])),
                                             Val(nvariables(equations))))
-        du_node = unrolled_muladd(dhat_i, flux1_l, Val(N)) + # x-direction
-                  unrolled_muladd(dhat_j, flux2_l, Val(N)) + # y-direction
-                  unrolled_muladd(dhat_k, flux3_l, Val(N))   # z-direction
+        du_node = unrolled_muladd(dhat_i, flux1_l, Val(N))          # x-direction
+        du_node = unrolled_muladd(dhat_j, flux2_l, Val(N), du_node) # y-direction
+        du_node = unrolled_muladd(dhat_k, flux3_l, Val(N), du_node) # z-direction
 
         for v in Base.OneTo(nvariables(equations))
             @inbounds du[v, i, j, k, element] = du_node[v]

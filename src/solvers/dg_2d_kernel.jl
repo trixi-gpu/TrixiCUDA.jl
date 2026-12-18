@@ -58,7 +58,10 @@ function flux_weak_form_shmem_kernel!(du, u, derivative_hat,
                                       ::Val{N}, ::Val{E}) where {N, E}
     # E: elements per block, N: nodes per element per direction.
     # The shared buffer has a compile-time size, one slab per flux direction (last index).
-    shmem_flux = CuStaticSharedArray(eltype(du), (nvariables(equations), N, N, E, 2))
+
+    # Variable index last: neighbouring threads access neighbouring doubles,
+    # so no bank conflicts arise from the number of variables.
+    shmem_flux = CuStaticSharedArray(eltype(du), (N, N, E, nvariables(equations), 2))
 
     i, j, e = threadIdx().x, threadIdx().y, threadIdx().z # node (i, j), element slot in the block
     k = (blockIdx().x - 1) * E + e # global element
@@ -75,8 +78,8 @@ function flux_weak_form_shmem_kernel!(du, u, derivative_hat,
         flux_node2 = flux(u_node, 2, equations)
         for v in Base.OneTo(nvariables(equations))
             @inbounds begin
-                shmem_flux[v, i, j, e, 1] = flux_node1[v]
-                shmem_flux[v, i, j, e, 2] = flux_node2[v]
+                shmem_flux[i, j, e, v, 1] = flux_node1[v]
+                shmem_flux[i, j, e, v, 2] = flux_node2[v]
             end
         end
     end
@@ -84,9 +87,9 @@ function flux_weak_form_shmem_kernel!(du, u, derivative_hat,
 
     # Apply the derivative matrix to the shared fluxes of the element in each direction.
     if active
-        @inline flux1_l(l) = SVector(ntuple(@inline(v -> @inbounds(shmem_flux[v, l, j, e, 1])),
+        @inline flux1_l(l) = SVector(ntuple(@inline(v -> @inbounds(shmem_flux[l, j, e, v, 1])),
                                             Val(nvariables(equations))))
-        @inline flux2_l(l) = SVector(ntuple(@inline(v -> @inbounds(shmem_flux[v, i, l, e, 2])),
+        @inline flux2_l(l) = SVector(ntuple(@inline(v -> @inbounds(shmem_flux[i, l, e, v, 2])),
                                             Val(nvariables(equations))))
         du_node = unrolled_muladd(dhat_i, flux1_l, Val(N))          # x-direction
         du_node = unrolled_muladd(dhat_j, flux2_l, Val(N), du_node) # y-direction

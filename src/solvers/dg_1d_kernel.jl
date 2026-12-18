@@ -45,7 +45,10 @@ function flux_weak_form_shmem_kernel!(du, u, derivative_hat,
                                       ::Val{N}, ::Val{E}) where {N, E}
     # E: elements per block, N: nodes per element per direction.
     # The shared buffer has a compile-time size.
-    shmem_flux = CuStaticSharedArray(eltype(du), (nvariables(equations), N, E))
+
+    # Variable index last: neighbouring threads access neighbouring doubles,
+    # so no bank conflicts arise from the number of variables.
+    shmem_flux = CuStaticSharedArray(eltype(du), (N, E, nvariables(equations)))
 
     i, e = threadIdx().x, threadIdx().y # node i, element slot in the block
     k = (blockIdx().x - 1) * E + e # global element
@@ -59,14 +62,14 @@ function flux_weak_form_shmem_kernel!(du, u, derivative_hat,
         u_node = get_node_vars_inbounds(u, equations, i, k)
         flux_node1 = flux(u_node, 1, equations)
         for v in Base.OneTo(nvariables(equations))
-            @inbounds shmem_flux[v, i, e] = flux_node1[v]
+            @inbounds shmem_flux[i, e, v] = flux_node1[v]
         end
     end
     sync_threads()
 
     # Apply the derivative matrix to the shared fluxes of the element.
     if active
-        @inline flux1_l(l) = SVector(ntuple(@inline(v -> @inbounds(shmem_flux[v, l, e])),
+        @inline flux1_l(l) = SVector(ntuple(@inline(v -> @inbounds(shmem_flux[l, e, v])),
                                             Val(nvariables(equations))))
         du_node = unrolled_muladd(dhat_i, flux1_l, Val(N)) # x-direction
 

@@ -59,20 +59,21 @@ Base.@assume_effects :foldable function shmem_elements(nodes, nvars, nslabs, Rea
     return best_E
 end
 
-# Sum a[j] * b(j) as a fixed chain of fused multiply-adds, so that result is deterministic. 
-# One statement per step: nested `muladd.` calls would fuse into one broadcast that fails to 
-# compile for the GPU with many terms.
-# TODO: Switch back to a plain sum once `@test_approx` uses an absolute tolerance (`atol`);
-# without it, results that cancel to almost zero fail on one-step rounding differences.
-@generated function unrolled_muladd(a, b, ::Val{N}) where {N}
-    steps = [:(acc = muladd.(a[$j], b($j), acc)) for j in 2:N]
+# Compute init + a[1] * b(1) + ... + a[N] * b(N) as one chain of fused multiply-adds, in this order
+# (the order of `@muladd` on the CPU). Pass the result of one call as `init` of the next to continue
+# the chain: a sum over several directions then needs no extra additions.
+@generated function unrolled_muladd(a, b, ::Val{N}, init) where {N}
+    steps = [:(acc = muladd.(a[$j], b($j), acc)) for j in 1:N]
     return quote
         $(Expr(:meta, :inline))
-        acc = a[1] * b(1)
+        acc = init
         $(steps...)
         return acc
     end
 end
+
+# Start a chain from -0.0: muladd(a, b, -0.0) is exactly a * b, also for a zero product.
+@inline unrolled_muladd(a, b, n::Val) = unrolled_muladd(a, b, n, -zero(a[1] * b(1)))
 
 # TODO: This is going to be deprecated once all the kernels are updated to use 
 # `get_node_vars_inbounds` instead of `get_node_vars`.

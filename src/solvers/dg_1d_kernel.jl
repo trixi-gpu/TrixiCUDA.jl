@@ -40,7 +40,7 @@ end
 
 # Kernel for calculating volume integrals with weak form using shared memory.
 # Shape: one thread per node, multiple elements per block.
-function flux_weak_form_shmem_kernel!(du, u, derivative_hat,
+function volume_integral_weak_form_kernel!(du, u, derivative_hat,
                                       equations::AbstractEquations{1}, flux::Any,
                                       ::Val{N}, ::Val{E}) where {N, E}
     # E: elements per block, N: nodes per element per direction.

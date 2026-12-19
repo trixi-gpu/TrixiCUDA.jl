@@ -25,7 +25,7 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{3}, nonconservative_terms, 
 
     if E !== nothing
         @cuda(threads=(N, N, N*E), blocks=cld(size(du, 5), E), maxthreads=N^3*E,
-              flux_weak_form_shmem_kernel!(du, u, derivative_hat, equations, flux, Val(N), Val(E)))
+              volume_integral_weak_form_kernel!(du, u, derivative_hat, equations, flux, Val(N), Val(E)))
     else
         @warn "One element with N = $N nodes per direction does not fit into a block; " *
               "using the unoptimized kernels." maxlog = 1

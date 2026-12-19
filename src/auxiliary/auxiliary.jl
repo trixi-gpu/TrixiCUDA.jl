@@ -75,6 +75,53 @@ end
 # Start a chain from -0.0: muladd(a, b, -0.0) is exactly a * b, also for a zero product.
 @inline unrolled_muladd(a, b, n::Val) = unrolled_muladd(a, b, n, -zero(a[1] * b(1)))
 
+# ----------------------------- Needs review!
+# Number of values of type `RealT` in one row of shared-memory banks. A buffer dimension whose
+# stride is a whole number of rows starts each of its slices in bank 0.
+Base.@assume_effects :foldable function shmem_bank_row(RealT)
+    return STATIC_SHARED_MEMORY_BANK_ROW_BYTES ÷ sizeof(RealT)
+end
+
+# `n` values rounded up to whole rows of shared-memory banks
+Base.@assume_effects :foldable function shmem_bank_padded(n, RealT)
+    row = shmem_bank_row(RealT)
+    return cld(n, row) * row
+end
+
+# Elements per block for the 1D flux-differencing kernels, or `nothing` if one element does not
+# fit. Per element, the kernels keep the states (one slab) and the two-point fluxes of every pair of
+# target and source nodes (N slabs) in shared memory. The lane dimension of the flux buffer is padded
+# to whole rows of banks, which `shmem_elements` does not know about, so the exact size is checked
+# here and fewer elements are taken if the padded buffers do not fit.
+Base.@assume_effects :foldable function flux_differencing_elements_1d(N, nvars, RealT)
+    E = shmem_elements(N, nvars, N + 1, RealT, 1024)
+    E === nothing && return nothing
+    for E_fit in E:-1:1
+        bytes = (N * E_fit + shmem_bank_padded(N * E_fit, RealT) * N) * nvars * sizeof(RealT)
+        bytes <= STATIC_MAX_SHARED_MEMORY_PER_BLOCK && return E_fit
+    end
+    return nothing
+end
+
+# Product and sum rounded to nearest, which the compiler does not contract into a fused multiply-add
+@inline mul_rn(x, y) = CUDA.mul_rn(promote(x, y)...)
+@inline add_rn(x, y) = CUDA.add_rn(promote(x, y)...)
+
+# Compute init + a[1] * b(1) + ... + a[N] * b(N) in this order, with every product and every sum
+# rounded separately (no fused multiply-adds). This is how Trixi's CPU kernels round where they add
+# up node vectors: `@muladd` turns `acc + a * b` into `muladd(a, b, acc)`, which falls back to
+# `a * b + acc` for SVectors. The GPU compiler would contract the same code into fused multiply-adds.
+@generated function unrolled_mul_add(a, b, ::Val{N}, init) where {N}
+    steps = [:(acc = add_rn.(acc, mul_rn.(a[$j], b($j)))) for j in 1:N]
+    return quote
+        $(Expr(:meta, :inline))
+        acc = init
+        $(steps...)
+        return acc
+    end
+end
+# -----------------------------
+
 # TODO: This is going to be deprecated once all the kernels are updated to use 
 # `get_node_vars_inbounds` instead of `get_node_vars`.
 @inline function get_node_vars(u, equations, indices...)

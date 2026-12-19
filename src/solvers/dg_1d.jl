@@ -53,26 +53,19 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms::
     volume_flux = volume_integral.volume_flux
     derivative_split = dg.basis.derivative_split
 
-    thread_per_block = size(du, 2)
-    shmem_per_block = (size(du, 2)^2 + size(du, 1) * size(du, 2)) * sizeof(RealT)
-    if thread_per_block <= STATIC_MAX_THREADS_PER_BLOCK && shmem_per_block <= STATIC_MAX_SHARED_MEMORY_PER_BLOCK
-        # Go with the optimized version (frequent use)
-        threads = (1, size(du, 2), 1)
-        blocks = (size(du, 3), 1, 1)
-        volume_flux_integral_kernel = @cuda launch=false volume_flux_integral_kernel!(du, u,
-                                                                                      derivative_split,
-                                                                                      equations,
-                                                                                      volume_flux)
-        if CUDA.maxthreads(volume_flux_integral_kernel) < thread_per_block
-            volume_flux_integral_kernel = @cuda(launch=false, maxthreads=thread_per_block,
-                                                volume_flux_integral_kernel!(du, u,
-                                                                             derivative_split,
-                                                                             equations,
-                                                                             volume_flux))
-        end
-        volume_flux_integral_kernel(du, u, derivative_split, equations, volume_flux;
-                                    threads = threads, blocks = blocks, shmem = shmem_per_block)
+    # 1D shape: threads (N, E, 1)
+    N = nnodes(dg.basis) # nodes per element per direction
+    E = flux_differencing_elements_1d(N, nvariables(equations), RealT) # elements per block
+
+    if E !== nothing
+        @cuda(threads=(N, E, 1), blocks=cld(size(du, 3), E), maxthreads=N*E,
+              volume_integral_flux_differencing_kernel!(du, u, derivative_split, equations, volume_flux,
+                                                 Val(N), Val(E)))
     else
+        @warn "One element with N = $N nodes per direction does not fit into a block; " *
+              "using the unoptimized kernels." maxlog = 1
+
+        # Needs format! Change kernel name!
         volume_flux_integral_fused_kernel = @cuda launch=false volume_flux_integral_fused_kernel!(du, u,
                                                                                                   derivative_split,
                                                                                                   equations,
@@ -94,29 +87,19 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms::
     symmetric_flux, nonconservative_flux = volume_integral.volume_flux
     derivative_split = dg.basis.derivative_split
 
-    thread_per_block = size(du, 2)
-    shmem_per_block = (size(du, 2)^2 + size(du, 1) * size(du, 2)) * sizeof(RealT)
-    if thread_per_block <= STATIC_MAX_THREADS_PER_BLOCK && shmem_per_block <= STATIC_MAX_SHARED_MEMORY_PER_BLOCK
-        # Go with the optimized version (frequent use)
-        threads = (1, size(du, 2), 1)
-        blocks = (size(du, 3), 1, 1)
-        volume_flux_integral_kernel = @cuda launch=false volume_flux_integral_kernel!(du, u,
-                                                                                      derivative_split,
-                                                                                      equations,
-                                                                                      symmetric_flux,
-                                                                                      nonconservative_flux)
-        if CUDA.maxthreads(volume_flux_integral_kernel) < thread_per_block
-            volume_flux_integral_kernel = @cuda(launch=false, maxthreads=thread_per_block,
-                                                volume_flux_integral_kernel!(du, u,
-                                                                             derivative_split,
-                                                                             equations,
-                                                                             symmetric_flux,
-                                                                             nonconservative_flux))
-        end
-        volume_flux_integral_kernel(du, u, derivative_split, equations, symmetric_flux,
-                                    nonconservative_flux;
-                                    threads = threads, blocks = blocks, shmem = shmem_per_block)
+    # 1D shape: threads (N, E, 1)
+    N = nnodes(dg.basis) # nodes per element per direction
+    E = flux_differencing_elements_1d(N, nvariables(equations), RealT) # elements per block
+
+    if E !== nothing
+        @cuda(threads=(N, E, 1), blocks=cld(size(du, 3), E), maxthreads=N*E,
+              volume_integral_flux_differencing_kernel!(du, u, derivative_split, equations, symmetric_flux,
+                                                 nonconservative_flux, Val(N), Val(E)))
     else
+        @warn "One element with N = $N nodes per direction does not fit into a block; " *
+              "using the unoptimized kernels." maxlog = 1
+
+        # Needs format! Change kernel name!
         volume_flux_integral_fused_kernel = @cuda launch=false volume_flux_integral_fused_kernel!(du, u,
                                                                                                   derivative_split,
                                                                                                   equations,

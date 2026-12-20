@@ -41,8 +41,8 @@ end
 # Kernel for calculating volume integrals with weak form using shared memory.
 # Shape: one thread per node, multiple elements per block.
 function volume_integral_weak_form_kernel!(du, u, derivative_hat,
-                                      equations::AbstractEquations{1}, flux::Any,
-                                      ::Val{N}, ::Val{E}) where {N, E}
+                                           equations::AbstractEquations{1}, flux::Any,
+                                           ::Val{N}, ::Val{E}) where {N, E}
     # E: elements per block, N: nodes per element per direction.
     # The shared buffer has a compile-time size.
 
@@ -193,8 +193,8 @@ end
 # Kernel for flux-differencing volume integrals using shared memory.
 # Shape: one thread per node, multiple elements per block.
 function volume_integral_flux_differencing_kernel!(du, u, derivative_split,
-                                            equations::AbstractEquations{1}, volume_flux::Any,
-                                            ::Val{N}, ::Val{E}) where {N, E}
+                                                   equations::AbstractEquations{1}, volume_flux::Any,
+                                                   ::Val{N}, ::Val{E}) where {N, E}
     # E: elements per block, N: nodes per element per direction.
     # The shared buffers have compile-time sizes.
     RealT = eltype(du)
@@ -245,9 +245,9 @@ end
 # Kernel for nonconservative flux-differencing volume integrals using shared memory.
 # Shape: one thread per node, multiple elements per block.
 function volume_integral_flux_differencing_kernel!(du, u, derivative_split,
-                                            equations::AbstractEquations{1},
-                                            symmetric_flux::Any, nonconservative_flux::Any,
-                                            ::Val{N}, ::Val{E}) where {N, E}
+                                                   equations::AbstractEquations{1},
+                                                   symmetric_flux::Any, nonconservative_flux::Any,
+                                                   ::Val{N}, ::Val{E}) where {N, E}
     # E: elements per block, N: nodes per element per direction.
     # The shared buffers have compile-time sizes.
     RealT = eltype(du)

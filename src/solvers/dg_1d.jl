@@ -60,7 +60,7 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms::
     if E !== nothing
         @cuda(threads=(N, E, 1), blocks=cld(size(du, 3), E), maxthreads=N*E,
               volume_integral_flux_differencing_kernel!(du, u, derivative_split, equations, volume_flux,
-                                                 Val(N), Val(E)))
+                                                        Val(N), Val(E)))
     else
         @warn "One element with N = $N nodes per direction does not fit into a block; " *
               "using the unoptimized kernels." maxlog = 1
@@ -94,7 +94,7 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms::
     if E !== nothing
         @cuda(threads=(N, E, 1), blocks=cld(size(du, 3), E), maxthreads=N*E,
               volume_integral_flux_differencing_kernel!(du, u, derivative_split, equations, symmetric_flux,
-                                                 nonconservative_flux, Val(N), Val(E)))
+                                                        nonconservative_flux, Val(N), Val(E)))
     else
         @warn "One element with N = $N nodes per direction does not fit into a block; " *
               "using the unoptimized kernels." maxlog = 1

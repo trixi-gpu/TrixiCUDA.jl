@@ -53,9 +53,10 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms::
     volume_flux = volume_integral.volume_flux
     derivative_split = dg.basis.derivative_split
 
-    # 1D shape: threads (N, E, 1)
+    # 1D shape: threads (N, E, 1). Shared memory per element: the states (one slab) and N ÷ 2
+    # receive slots for the fluxes of the pairs computed by other threads.
     N = nnodes(dg.basis) # nodes per element per direction
-    E = flux_differencing_elements_1d(N, nvariables(equations), RealT) # elements per block
+    E = shmem_elements(N, nvariables(equations), 1 + N ÷ 2, RealT, 1024) # elements per block
 
     if E !== nothing
         @cuda(threads=(N, E, 1), blocks=cld(size(du, 3), E), maxthreads=N*E,
@@ -65,7 +66,6 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms::
         @warn "One element with N = $N nodes per direction does not fit into a block; " *
               "using the unoptimized kernels." maxlog = 1
 
-        # Needs format! Change kernel name!
         volume_flux_integral_fused_kernel = @cuda launch=false volume_flux_integral_fused_kernel!(du, u,
                                                                                                   derivative_split,
                                                                                                   equations,
@@ -87,9 +87,10 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms::
     symmetric_flux, nonconservative_flux = volume_integral.volume_flux
     derivative_split = dg.basis.derivative_split
 
-    # 1D shape: threads (N, E, 1)
+    # 1D shape: threads (N, E, 1). Shared memory per element: the states (one slab) and N ÷ 2
+    # receive slots for the fluxes of the pairs computed by other threads.
     N = nnodes(dg.basis) # nodes per element per direction
-    E = flux_differencing_elements_1d(N, nvariables(equations), RealT) # elements per block
+    E = shmem_elements(N, nvariables(equations), 1 + N ÷ 2, RealT, 1024) # elements per block
 
     if E !== nothing
         @cuda(threads=(N, E, 1), blocks=cld(size(du, 3), E), maxthreads=N*E,
@@ -99,7 +100,6 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{1}, nonconservative_terms::
         @warn "One element with N = $N nodes per direction does not fit into a block; " *
               "using the unoptimized kernels." maxlog = 1
 
-        # Needs format! Change kernel name!
         volume_flux_integral_fused_kernel = @cuda launch=false volume_flux_integral_fused_kernel!(du, u,
                                                                                                   derivative_split,
                                                                                                   equations,

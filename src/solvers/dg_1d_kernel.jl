@@ -57,22 +57,21 @@ function volume_integral_weak_form_kernel!(du, u, derivative_hat,
     # Load early so that its latency overlaps the flux work.
     dhat_i = SVector(ntuple(@inline(l -> @inbounds(derivative_hat[i, l])), Val(N)))
 
-    # Evaluate the flux once per node and share it within the element.
-    if active
-        u_node = get_node_vars_inbounds(u, equations, i, k)
-        flux_node1 = flux(u_node, 1, equations)
-        for v in Base.OneTo(nvariables(equations))
-            @inbounds shmem_flux[i, e, v] = flux_node1[v]
-        end
+    # Evaluate the flux once per node and share it within the element. Slots past the last
+    # element repeat the last element: all threads take part, only the final store is skipped.
+    u_node = get_node_vars_inbounds(u, equations, i, min(k, size(du, 3)))
+    flux_node1 = flux(u_node, 1, equations)
+    for v in Base.OneTo(nvariables(equations))
+        @inbounds shmem_flux[i, e, v] = flux_node1[v]
     end
     sync_threads()
 
     # Apply the derivative matrix to the shared fluxes of the element.
-    if active
-        @inline flux1_l(l) = SVector(ntuple(@inline(v -> @inbounds(shmem_flux[l, e, v])),
-                                            Val(nvariables(equations))))
-        du_node = unrolled_muladd(dhat_i, flux1_l, Val(N)) # x-direction
+    @inline flux1_l(l) = SVector(ntuple(@inline(v -> @inbounds(shmem_flux[l, e, v])),
+                                        Val(nvariables(equations))))
+    du_node = unrolled_muladd(dhat_i, flux1_l, Val(N)) # x-direction
 
+    if active
         for v in Base.OneTo(nvariables(equations))
             @inbounds du[v, i, k] = du_node[v]
         end

@@ -85,34 +85,33 @@ function volume_integral_weak_form_kernel!(du, u, derivative_hat,
     dhat_j = SVector(ntuple(@inline(l -> @inbounds(derivative_hat[j, l])), Val(N)))
     dhat_k = SVector(ntuple(@inline(l -> @inbounds(derivative_hat[k, l])), Val(N)))
 
-    # Evaluate the fluxes once per node and share them within the element.
-    if active
-        u_node = get_node_vars_inbounds(u, equations, i, j, k, element)
-        flux_node1 = flux(u_node, 1, equations)
-        flux_node2 = flux(u_node, 2, equations)
-        flux_node3 = flux(u_node, 3, equations)
-        for v in Base.OneTo(nvariables(equations))
-            @inbounds begin
-                shmem_flux[i, j, k, e, v, 1] = flux_node1[v]
-                shmem_flux[i, j, k, e, v, 2] = flux_node2[v]
-                shmem_flux[i, j, k, e, v, 3] = flux_node3[v]
-            end
+    # Evaluate the fluxes once per node and share them within the element. Slots past the last
+    # element repeat the last element: all threads take part, only the final store is skipped.
+    u_node = get_node_vars_inbounds(u, equations, i, j, k, min(element, size(du, 5)))
+    flux_node1 = flux(u_node, 1, equations)
+    flux_node2 = flux(u_node, 2, equations)
+    flux_node3 = flux(u_node, 3, equations)
+    for v in Base.OneTo(nvariables(equations))
+        @inbounds begin
+            shmem_flux[i, j, k, e, v, 1] = flux_node1[v]
+            shmem_flux[i, j, k, e, v, 2] = flux_node2[v]
+            shmem_flux[i, j, k, e, v, 3] = flux_node3[v]
         end
     end
     sync_threads()
 
     # Apply the derivative matrix to the shared fluxes of the element in each direction.
-    if active
-        @inline flux1_l(l) = SVector(ntuple(@inline(v -> @inbounds(shmem_flux[l, j, k, e, v, 1])),
-                                            Val(nvariables(equations))))
-        @inline flux2_l(l) = SVector(ntuple(@inline(v -> @inbounds(shmem_flux[i, l, k, e, v, 2])),
-                                            Val(nvariables(equations))))
-        @inline flux3_l(l) = SVector(ntuple(@inline(v -> @inbounds(shmem_flux[i, j, l, e, v, 3])),
-                                            Val(nvariables(equations))))
-        du_node = unrolled_muladd(dhat_i, flux1_l, Val(N))          # x-direction
-        du_node = unrolled_muladd(dhat_j, flux2_l, Val(N), du_node) # y-direction
-        du_node = unrolled_muladd(dhat_k, flux3_l, Val(N), du_node) # z-direction
+    @inline flux1_l(l) = SVector(ntuple(@inline(v -> @inbounds(shmem_flux[l, j, k, e, v, 1])),
+                                        Val(nvariables(equations))))
+    @inline flux2_l(l) = SVector(ntuple(@inline(v -> @inbounds(shmem_flux[i, l, k, e, v, 2])),
+                                        Val(nvariables(equations))))
+    @inline flux3_l(l) = SVector(ntuple(@inline(v -> @inbounds(shmem_flux[i, j, l, e, v, 3])),
+                                        Val(nvariables(equations))))
+    du_node = unrolled_muladd(dhat_i, flux1_l, Val(N))          # x-direction
+    du_node = unrolled_muladd(dhat_j, flux2_l, Val(N), du_node) # y-direction
+    du_node = unrolled_muladd(dhat_k, flux3_l, Val(N), du_node) # z-direction
 
+    if active
         for v in Base.OneTo(nvariables(equations))
             @inbounds du[v, i, j, k, element] = du_node[v]
         end

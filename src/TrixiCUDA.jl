@@ -60,7 +60,7 @@ const STATIC_WARP_SIZE = 32 # threads per warp
 const STATIC_MAX_THREADS_PER_BLOCK = 1024 # threads per block
 const STATIC_MAX_SHARED_MEMORY_PER_BLOCK = 48 * 1024 # bytes of static shared memory per block
 
-# Block sizes for kernels that pack several elements into one block (`shmem_elements`):
+# Block sizes for kernels that pack several elements into one block:
 # smallest block that can fill an SM, max threads ÷ max blocks per SM
 const STATIC_MIN_THREADS_PER_BLOCK = 64
 # largest block that leaves every thread all 255 registers under `maxthreads` (8 warps)

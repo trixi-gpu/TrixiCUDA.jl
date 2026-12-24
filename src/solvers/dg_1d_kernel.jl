@@ -149,37 +149,41 @@ function volume_integral_flux_differencing_kernel!(du, u, derivative_split,
     # The shared buffers have compile-time sizes.
     RealT = eltype(du)
 
-    # Thread slot (node, element slot) first and variable index last: neighbouring threads access
+    # Node (numbered across the block) first and variable index last: neighbouring threads access
     # neighbouring values.
-    shmem_u = CuStaticSharedArray(RealT, (N, E, nvariables(equations)))           # [node, element slot, var]
-    shmem_recv = CuStaticSharedArray(RealT, (N, E, N ÷ 2, nvariables(equations))) # [node, element slot, receive slot, var]
+    shmem_u = CuStaticSharedArray(RealT, (N * E, nvariables(equations)))           # [node, var]
+    shmem_recv = CuStaticSharedArray(RealT, (N * E, N ÷ 2, nvariables(equations))) # [node, receive slot, var]
 
     i, e = threadIdx().x, threadIdx().y # node i, element slot in the block
     k = (blockIdx().x - 1) * E + e # global element
     active = k <= size(du, 3) # the last block may be partially filled
 
+    # Node l of a line, numbered within the block. In 1D, the line is the element slot.
+    @inline node_x(l, line) = l + (line - 1) * N
+    n = node_x(i, e) # the thread's own node
+
     # Slots past the last element repeat the last element: all threads take part in every phase,
     # and only the final store is skipped.
     u_node = get_node_vars_inbounds(u, equations, i, min(k, size(du, 3)))
     for v in Base.OneTo(nvariables(equations))
-        @inbounds shmem_u[i, e, v] = u_node[v]
+        @inbounds shmem_u[n, v] = u_node[v]
     end
     sync_threads()
 
-    # Access to the shared buffers: any node l of any element slot of the block
-    @inline u_at(l, e_l) = SVector(ntuple(@inline(v -> @inbounds(shmem_u[l, e_l, v])),
-                                          Val(nvariables(equations))))
-    @inline function send_at!(l, e_l, s, flux)
+    # Access to the shared buffers by node number in the block
+    @inline u_at(n_l) = SVector(ntuple(@inline(v -> @inbounds(shmem_u[n_l, v])),
+                                       Val(nvariables(equations))))
+    @inline function send_at!(n_l, s, flux)
         for v in Base.OneTo(nvariables(equations))
-            @inbounds shmem_recv[l, e_l, s, v] = flux[v]
+            @inbounds shmem_recv[n_l, s, v] = flux[v]
         end
     end
-    @inline received(s) = SVector(ntuple(@inline(v -> @inbounds(shmem_recv[i, e, s, v])),
+    @inline received(s) = SVector(ntuple(@inline(v -> @inbounds(shmem_recv[n, s, v])),
                                          Val(nvariables(equations))))
 
     # Compute the pairs: own pairs are summed here, everything else goes to the receive slots.
-    du_node = volume_flux_pairs_packed!(send_at!, u_at, derivative_split, u_node, i, e, equations,
-                                        volume_flux, Val(N), Val(E), zero(u_node))
+    du_node = volume_flux_pairs_packed!(send_at!, u_at, node_x, derivative_split, u_node, i, e,
+                                        1, equations, volume_flux, Val(N), Val(E), zero(u_node))
     sync_threads()
 
     # Add the received fluxes.
@@ -204,49 +208,54 @@ function volume_integral_flux_differencing_kernel!(du, u, derivative_split,
     # The shared buffers have compile-time sizes.
     RealT = eltype(du)
 
-    # Thread slot (node, element slot) first and variable index last: neighbouring threads access
+    # Node (numbered across the block) first and variable index last: neighbouring threads access
     # neighbouring values.
-    shmem_u = CuStaticSharedArray(RealT, (N, E, nvariables(equations)))           # [node, element slot, var]
-    shmem_recv = CuStaticSharedArray(RealT, (N, E, N ÷ 2, nvariables(equations))) # [node, element slot, receive slot, var]
+    shmem_u = CuStaticSharedArray(RealT, (N * E, nvariables(equations)))           # [node, var]
+    shmem_recv = CuStaticSharedArray(RealT, (N * E, N ÷ 2, nvariables(equations))) # [node, receive slot, var]
 
     i, e = threadIdx().x, threadIdx().y # node i, element slot in the block
     k = (blockIdx().x - 1) * E + e # global element
     active = k <= size(du, 3) # the last block may be partially filled
 
-    # Row i of `derivative_split` for the nonconservative sum (all source nodes in order)
-    dsplit_i = SVector(ntuple(@inline(l -> @inbounds(derivative_split[i, l])), Val(N)))
+    # Node l of a line, numbered within the block. In 1D, the line is the element slot.
+    @inline node_x(l, line) = l + (line - 1) * N
+    n = node_x(i, e) # the thread's own node
 
     # Slots past the last element repeat the last element: all threads take part in every phase,
     # and only the final store is skipped.
     u_node = get_node_vars_inbounds(u, equations, i, min(k, size(du, 3)))
     for v in Base.OneTo(nvariables(equations))
-        @inbounds shmem_u[i, e, v] = u_node[v]
+        @inbounds shmem_u[n, v] = u_node[v]
     end
     sync_threads()
 
-    # Access to the shared buffers: any node l of any element slot of the block
-    @inline u_at(l, e_l) = SVector(ntuple(@inline(v -> @inbounds(shmem_u[l, e_l, v])),
-                                          Val(nvariables(equations))))
-    @inline function send_at!(l, e_l, s, flux)
+    # Access to the shared buffers by node number in the block
+    @inline u_at(n_l) = SVector(ntuple(@inline(v -> @inbounds(shmem_u[n_l, v])),
+                                       Val(nvariables(equations))))
+    @inline function send_at!(n_l, s, flux)
         for v in Base.OneTo(nvariables(equations))
-            @inbounds shmem_recv[l, e_l, s, v] = flux[v]
+            @inbounds shmem_recv[n_l, s, v] = flux[v]
         end
     end
-    @inline received(s) = SVector(ntuple(@inline(v -> @inbounds(shmem_recv[i, e, s, v])),
+    @inline received(s) = SVector(ntuple(@inline(v -> @inbounds(shmem_recv[n, s, v])),
                                          Val(nvariables(equations))))
 
     # Symmetric part, compute the pairs: own pairs are summed here, everything else goes to the
     # receive slots.
-    du_node = volume_flux_pairs_packed!(send_at!, u_at, derivative_split, u_node, i, e, equations,
-                                        symmetric_flux, Val(N), Val(E), zero(u_node))
+    du_node = volume_flux_pairs_packed!(send_at!, u_at, node_x, derivative_split, u_node, i, e,
+                                        1, equations, symmetric_flux, Val(N), Val(E), zero(u_node))
     sync_threads()
 
     # Symmetric part, add the received fluxes.
     du_node = add_received_fluxes_line(du_node, received, derivative_split, i, Val(N))
 
+    # Row i of `derivative_split`, loaded only here to save registers in the symmetric part. The
+    # nonconservative fluxes below overlap the latency of these loads.
+    dsplit_i = SVector(ntuple(@inline(l -> @inbounds(derivative_split[i, l])), Val(N)))
+
     # Nonconservative part: all source nodes l = 1, ..., N, including l = i, added to the same
     # fused multiply-add chain with half the coefficients.
-    @inline noncons_flux_l(l) = nonconservative_flux(u_node, u_at(l, e), 1, equations)
+    @inline noncons_flux_l(l) = nonconservative_flux(u_node, u_at(node_x(l, e)), 1, equations)
     du_node = unrolled_muladd(0.5f0 .* dsplit_i, noncons_flux_l, Val(N), du_node)
 
     if active

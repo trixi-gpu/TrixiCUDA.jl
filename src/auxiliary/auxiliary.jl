@@ -75,33 +75,35 @@ end
 # Start a chain from -0.0: muladd(a, b, -0.0) is exactly a * b, also for a zero product.
 @inline unrolled_muladd(a, b, n::Val) = unrolled_muladd(a, b, n, -zero(a[1] * b(1)))
 
-# Thread i of element slot e takes the pairs (i, i + s) (mod N), s = 1, ..., (N - 1) ÷ 2: it adds
-# each flux to its own sum and sends it to node l = i + s, in slot s. For even N, the N/2 pairs
-# (a, a + N/2) per element remain: they are numbered across all E elements, and thread t of the
-# block takes pair t and sends the flux to both nodes, in slot N/2.
-@inline function volume_flux_pairs_packed!(send_at!, u_at, derivative_split, u_i, i, e, equations,
-                                           volume_flux::Any, ::Val{N}, ::Val{E}, acc) where {N, E}
+# Flux differencing in one direction, for a block with L lines of N nodes. The thread at position i
+# takes the pairs (i, i + s) (mod N), s = 1, ..., (N - 1) ÷ 2: it adds each flux to its own sum and
+# sends it to node i + s, in slot s. For even N, the N/2 pairs (a, a + N/2) left per line are
+# numbered across all lines: thread t takes pair t and sends the flux to both nodes, in slot N/2.
+@inline function volume_flux_pairs_packed!(send!, u_at, node, derivative_split, u_i, i, line,
+                                           orientation, equations, volume_flux::Any, ::Val{N},
+                                           ::Val{L}, acc) where {N, L}
     for s in 1:((N - 1) ÷ 2)
         l = i + s > N ? i + s - N : i + s # partner node
 
         # The thread's own state always comes first, so that the compiler can reuse calculations
         # on `u_i` for all pairs. Two-point volume fluxes are symmetric, so the order of the
         # states only affects rounding.
-        flux_pair = volume_flux(u_i, u_at(l, e), 1, equations)
+        flux_pair = volume_flux(u_i, u_at(node(l, line)), orientation, equations)
 
-        send_at!(l, e, s, flux_pair) # node l receives it in slot s
+        send!(node(l, line), s, flux_pair) # node l receives it in slot s
         d_il = @inbounds derivative_split[i, l]
         acc = muladd.(d_il, flux_pair, acc)
     end
 
     if iseven(N)
-        t = i + (e - 1) * N # thread number in the block, consecutive within a warp
-        if t <= E * (N ÷ 2)
-            e_pair = (t - 1) ÷ (N ÷ 2) + 1 # element slot of pair t
+        t = i + (line - 1) * N # thread number, counted along the lines
+        if t <= L * (N ÷ 2)
+            line_pair = (t - 1) ÷ (N ÷ 2) + 1 # line of pair t
             a = (t - 1) % (N ÷ 2) + 1 # its nodes are a and a + N/2
-            flux_pair = volume_flux(u_at(a, e_pair), u_at(a + N ÷ 2, e_pair), 1, equations)
-            send_at!(a, e_pair, N ÷ 2, flux_pair)
-            send_at!(a + N ÷ 2, e_pair, N ÷ 2, flux_pair)
+            node_a, node_b = node(a, line_pair), node(a + N ÷ 2, line_pair)
+            flux_pair = volume_flux(u_at(node_a), u_at(node_b), orientation, equations)
+            send!(node_a, N ÷ 2, flux_pair)
+            send!(node_b, N ÷ 2, flux_pair)
         end
     end
 

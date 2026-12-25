@@ -1,4 +1,4 @@
-# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.0/examples/tree_3d_dgsem/elixir_linearizedeuler_gauss_wall.jl
+# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.5/examples/tree_3d_dgsem/elixir_linearizedeuler_gauss_wall.jl
 function (; polydeg = 5, initial_refinement_level = 4)
     # Density and pressure perturbation with a Gaussian bump that splits into radial waves,
     # advected with v - c and v + c.

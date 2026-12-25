@@ -1,9 +1,9 @@
-# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.0/examples/tree_1d_dgsem/elixir_euler_shockcapturing.jl
-function (; polydeg = 3, initial_refinement_level = 5)
-    equations = CompressibleEulerEquations1D(1.4)
+# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.5/examples/tree_3d_dgsem/elixir_mhd_ec_shockcapturing.jl
+function (; polydeg = 3, initial_refinement_level = 2)
+    equations = IdealGlmMhdEquations3D(1.4; initial_c_h = 1.0) # set GLM speed explicitly without `GlmSpeedCallback` to avoid NaN
 
-    surface_flux = FluxLaxFriedrichs(max_abs_speed_naive)
-    volume_flux = flux_shima_etal
+    surface_flux = (flux_hindenlang_gassner, flux_nonconservative_powell)
+    volume_flux = (flux_hindenlang_gassner, flux_nonconservative_powell)
 
     basis = LobattoLegendreBasis(polydeg)
 
@@ -15,13 +15,16 @@ function (; polydeg = 3, initial_refinement_level = 5)
     volume_integral = VolumeIntegralShockCapturingHG(indicator_sc;
                                                      volume_flux_dg = volume_flux,
                                                      volume_flux_fv = surface_flux)
+    # Refine one octant of the blast wave twice.
+    patch = (type = "box", coordinates_min = (0.0, 0.0, 0.0), coordinates_max = (0.6, 0.6, 0.6))
     return (;
             equations,
             initial_condition = initial_condition_weak_blast_wave,
 
-            coordinates_min = -2.0,
-            coordinates_max = 2.0,
+            coordinates_min = (-1.2, -1.2, -1.2),
+            coordinates_max = (1.2, 1.2, 1.2),
             initial_refinement_level,
+            refinement_patches = (patch, patch),
             periodicity = true,
 
             polydeg,

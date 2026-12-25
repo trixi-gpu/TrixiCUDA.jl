@@ -1,4 +1,4 @@
-# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.0/examples/tree_2d_dgsem/elixir_mhd_onion.jl
+# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.5/examples/tree_2d_dgsem/elixir_mhd_onion.jl
 function (; polydeg = 3, initial_refinement_level = 5)
     # Vertical magnetic streamlines with a bend in the center, like a section of an onion.
     function initial_condition_onion(x, t, equations::IdealGlmMhdEquations2D)

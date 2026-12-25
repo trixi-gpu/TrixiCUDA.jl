@@ -1,4 +1,4 @@
-# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.0/examples/tree_3d_dgsem/elixir_advection_mortar.jl
+# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.5/examples/tree_3d_dgsem/elixir_advection_mortar.jl
 function (; polydeg = 3, initial_refinement_level = 2)
     refinement_patches = ((type = "box", coordinates_min = (0.0, -1.0, -1.0),
                            coordinates_max = (1.0, 1.0, 1.0)),

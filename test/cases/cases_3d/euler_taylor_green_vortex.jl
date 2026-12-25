@@ -1,4 +1,4 @@
-# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.0/examples/tree_3d_dgsem/elixir_euler_taylor_green_vortex.jl
+# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.5/examples/tree_3d_dgsem/elixir_euler_taylor_green_vortex.jl
 function (; polydeg = 3, initial_refinement_level = 3)
     # Classical inviscid Taylor-Green vortex
     function initial_condition_taylor_green_vortex(x, t, equations::CompressibleEulerEquations3D)

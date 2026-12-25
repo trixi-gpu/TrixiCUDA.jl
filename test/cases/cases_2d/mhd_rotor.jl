@@ -1,4 +1,4 @@
-# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.0/examples/tree_2d_dgsem/elixir_mhd_rotor.jl
+# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.5/examples/tree_2d_dgsem/elixir_mhd_rotor.jl
 # Fix the GLM speed explicitly; RHS benchmarks do not run GlmSpeedCallback.
 function (; polydeg = 4, initial_refinement_level = 4)
     # Classical MHD rotor, setup of Derigs et al. (2018); domain [0, 1]^2 with gamma = 1.4

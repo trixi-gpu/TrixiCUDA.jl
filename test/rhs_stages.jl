@@ -22,6 +22,14 @@ function mortar_states(s)
     return (mortars.u_upper_left, mortars.u_upper_right, mortars.u_lower_left, mortars.u_lower_right)
 end
 
+# Blending factors of shock capturing (none for other volume integrals). They are stored in the cache on the
+# GPU, and in the cache of the indicator in Trixi.
+function blending_factors(s)
+    (; volume_integral) = s.solver
+    volume_integral isa Trixi.VolumeIntegralShockCapturingHGType || return ()
+    return (get(s.cache, :alpha, volume_integral.indicator.cache.alpha),)
+end
+
 # Trixi's 1D TreeMesh methods of these two functions take no backend argument.
 function cpu_prolong2interfaces!(s)
     ndims(s.mesh) == 1 && return Trixi.prolong2interfaces!(s.cache, s.u, s.mesh, s.equations, s.solver)
@@ -40,7 +48,7 @@ const RHS_STAGES = [
      gpu = s -> TrixiCUDA.calc_volume_integral!(s.du, s.u, s.mesh, s.equations, s.solver.volume_integral, s.solver, s.cache),
      cpu = s -> Trixi.calc_volume_integral!(nothing, s.du, s.u, s.mesh, nonconservative(s), s.equations,
                                             s.solver.volume_integral, s.solver, s.cache),
-     outputs = s -> (s.du,)),
+     outputs = s -> (s.du, blending_factors(s)...)),
     (name = "prolong to interfaces", dims = 1:3,
      gpu = s -> TrixiCUDA.prolong2interfaces!(s.cache, s.u, s.mesh, s.equations, s.solver),
      cpu = cpu_prolong2interfaces!,
@@ -61,7 +69,7 @@ const RHS_STAGES = [
     (name = "prolong to mortars", dims = 2:3,
      gpu = s -> TrixiCUDA.prolong2mortars!(s.cache, s.u, s.mesh, s.equations, s.solver.mortar, s.solver),
      cpu = s -> Trixi.prolong2mortars!(s.cache, s.u, s.mesh, s.equations, s.solver.mortar, s.solver),
-     outputs = mortar_states),
+     outputs = s -> (mortar_states(s)...,)),
     (name = "mortar flux", dims = 2:3,
      gpu = s -> TrixiCUDA.calc_mortar_flux!(surface_flux_values(s), s.mesh, s.equations, s.solver.mortar, s.solver.surface_integral,
                                             s.solver, s.cache),

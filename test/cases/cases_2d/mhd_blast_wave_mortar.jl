@@ -1,33 +1,36 @@
-# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.0/examples/tree_2d_dgsem/elixir_mhd_orszag_tang.jl
-# Fix the GLM speed explicitly; RHS benchmarks do not run GlmSpeedCallback.
+# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.5/examples/tree_2d_dgsem/elixir_mhd_blast_wave.jl
 function (; polydeg = 3, initial_refinement_level = 4)
-    # Classical Orszag-Tang vortex, setup of Derigs et al. (2018)
-    function initial_condition_orszag_tang(x, t, equations::IdealGlmMhdEquations2D)
-        rho = 1.0
-        v1 = -sinpi(2 * x[2])
-        v2 = sinpi(2 * x[1])
-        v3 = 0.0
-        p = 1 / equations.gamma
-        B1 = -sinpi(2 * x[2]) / equations.gamma
-        B2 = sinpi(4 * x[1]) / equations.gamma
-        B3 = 0.0
-        psi = 0.0
-        return prim2cons(SVector(rho, v1, v2, v3, p, B1, B2, B3, psi), equations)
+    # MHD blast wave, setup of Derigs et al. (2018); domain [-0.5, 0.5]^2 with gamma = 1.4
+    function initial_condition_blast_wave(x, t, equations::IdealGlmMhdEquations2D)
+        r = sqrt(x[1]^2 + x[2]^2)
+        f = (0.1 - r) / 0.01
+        if r <= 0.09
+            p = 1000.0
+        elseif r >= 0.1
+            p = 0.1
+        else
+            p = 0.1 + 999.9 * f
+        end
+        B1 = 100 / sqrt(4 * pi)
+        return prim2cons(SVector(1.0, 0.0, 0.0, 0.0, p, B1, 0.0, 0.0, 0.0), equations)
     end
 
-    equations = IdealGlmMhdEquations2D(5.0 / 3; initial_c_h = 1.0)
+    equations = IdealGlmMhdEquations2D(1.4; initial_c_h = 1.0) # set GLM speed explicitly without `GlmSpeedCallback` to avoid NaN
     basis = LobattoLegendreBasis(Float64, polydeg)
     indicator = IndicatorHennemannGassner(equations, basis;
                                           alpha_max = 0.5, alpha_min = 0.001,
                                           alpha_smooth = true, variable = density_pressure)
     surface_flux = (FluxLaxFriedrichs(max_abs_speed_naive), flux_nonconservative_powell)
+    # Refine the blast wave.
+    refinement_patches = ((type = "box", coordinates_min = (0.125, 0.0), coordinates_max = (0.25, 0.125)),)
     return (;
             equations,
-            initial_condition = initial_condition_orszag_tang,
+            initial_condition = initial_condition_blast_wave,
 
-            coordinates_min = (0.0, 0.0),
-            coordinates_max = (1.0, 1.0),
+            coordinates_min = (-0.5, -0.5),
+            coordinates_max = (0.5, 0.5),
             initial_refinement_level,
+            refinement_patches,
             periodicity = true,
 
             polydeg,

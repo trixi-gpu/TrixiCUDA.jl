@@ -1,4 +1,4 @@
-# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.0/examples/tree_2d_dgsem/elixir_euler_colliding_flow.jl
+# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.5/examples/tree_2d_dgsem/elixir_euler_colliding_flow.jl
 function (; polydeg = 3, initial_refinement_level = 3)
     # Hand-made colliding flow setup without reference: Mach 70 inflow from both sides with low
     # temperature, computed with gamma close to 1 to simulate an isothermal gas.

@@ -1,4 +1,4 @@
-# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.0/examples/tree_1d_dgsem/elixir_euler_source_terms_nonperiodic.jl
+# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.5/examples/tree_1d_dgsem/elixir_euler_source_terms_nonperiodic.jl
 function (; polydeg = 3, initial_refinement_level = 4)
     initial_condition = initial_condition_convergence_test
 

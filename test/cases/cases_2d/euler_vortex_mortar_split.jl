@@ -1,4 +1,4 @@
-# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.0/examples/tree_2d_dgsem/elixir_euler_vortex_mortar_split.jl
+# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.5/examples/tree_2d_dgsem/elixir_euler_vortex_mortar_split.jl
 function (; polydeg = 3, initial_refinement_level = 4)
     # Classical isentropic vortex of Shu (1997)
     function initial_condition_isentropic_vortex(x, t, equations::CompressibleEulerEquations2D)

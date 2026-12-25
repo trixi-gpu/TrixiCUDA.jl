@@ -69,7 +69,7 @@ const RHS_STAGES = [
     (name = "prolong to mortars", dims = 2:3,
      gpu = s -> TrixiCUDA.prolong2mortars!(s.cache, s.u, s.mesh, s.equations, s.solver.mortar, s.solver),
      cpu = s -> Trixi.prolong2mortars!(s.cache, s.u, s.mesh, s.equations, s.solver.mortar, s.solver),
-     outputs = mortar_states),
+     outputs = s -> (mortar_states(s)...,)),
     (name = "mortar flux", dims = 2:3,
      gpu = s -> TrixiCUDA.calc_mortar_flux!(surface_flux_values(s), s.mesh, s.equations, s.solver.mortar, s.solver.surface_integral,
                                             s.solver, s.cache),

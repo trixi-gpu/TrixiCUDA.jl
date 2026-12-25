@@ -21,8 +21,8 @@ function (; polydeg = 3, initial_refinement_level = 4)
                                           alpha_max = 0.5, alpha_min = 0.001,
                                           alpha_smooth = true, variable = density_pressure)
     surface_flux = (FluxLaxFriedrichs(max_abs_speed_naive), flux_nonconservative_powell)
-    # Refine a part of the blast wave.
-    refinement_patches = ((type = "box", coordinates_min = (0.0, -0.0625), coordinates_max = (0.125, 0.0625)),)
+    # Refine the blast wave.
+    refinement_patches = ((type = "box", coordinates_min = (0.125, 0.0), coordinates_max = (0.25, 0.125)),)
     return (;
             equations,
             initial_condition = initial_condition_blast_wave,

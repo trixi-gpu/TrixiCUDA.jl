@@ -15,8 +15,8 @@ function (; polydeg = 3, initial_refinement_level = 3)
     volume_integral = VolumeIntegralShockCapturingHG(indicator_sc;
                                                      volume_flux_dg = volume_flux,
                                                      volume_flux_fv = surface_flux)
-    # Refine a part of the blast wave.
-    refinement_patches = ((type = "box", coordinates_min = (0.0, 0.0, 0.0), coordinates_max = (0.5, 0.5, 0.5)),)
+    # Refine the blast wave.
+    refinement_patches = ((type = "box", coordinates_min = (-0.5, -0.5, -0.5), coordinates_max = (0.5, 0.5, 0.5)),)
     return (;
             equations,
             initial_condition = initial_condition_weak_blast_wave,

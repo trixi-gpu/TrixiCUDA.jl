@@ -1,5 +1,4 @@
-# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.0/examples/tree_3d_dgsem/elixir_mhd_ec_shockcapturing.jl
-# NOTE: Changed from the Trixi.jl v0.18.0 example above, this case uses polydeg = 3 to run the fast path.
+# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.5/examples/tree_3d_dgsem/elixir_mhd_ec_shockcapturing.jl
 function (; polydeg = 3, initial_refinement_level = 3)
     equations = IdealGlmMhdEquations3D(1.4; initial_c_h = 1.0) # set GLM speed explicitly without `GlmSpeedCallback` to avoid NaN
 

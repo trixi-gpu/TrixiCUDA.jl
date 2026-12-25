@@ -1,4 +1,4 @@
-# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.0/examples/tree_3d_dgsem/elixir_euler_sedov_blast_wave.jl
+# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.5/examples/tree_3d_dgsem/elixir_euler_sedov_blast_wave.jl
 function (; polydeg = 3, initial_refinement_level = 2)
     # Sedov blast wave with self-gravity of Schlottke-Lakemper et al. (2021),
     # based on example 35.1.4 from Flash

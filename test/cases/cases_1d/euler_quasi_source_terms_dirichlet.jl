@@ -1,4 +1,4 @@
-# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.0/examples/tree_1d_dgsem/elixir_euler_quasi_1d_source_terms_dirichlet.jl
+# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.5/examples/tree_1d_dgsem/elixir_euler_quasi_1d_source_terms_dirichlet.jl
 function (; polydeg = 4, initial_refinement_level = 4)
     boundary_condition = BoundaryConditionDirichlet(initial_condition_convergence_test)
     return (;

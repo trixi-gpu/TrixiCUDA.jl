@@ -22,6 +22,14 @@ function mortar_states(s)
     return (mortars.u_upper_left, mortars.u_upper_right, mortars.u_lower_left, mortars.u_lower_right)
 end
 
+# Blending factors of shock capturing (none for other volume integrals). They are stored in the cache on the
+# GPU, and in the cache of the indicator in Trixi.
+function blending_factors(s)
+    (; volume_integral) = s.solver
+    volume_integral isa Trixi.VolumeIntegralShockCapturingHGType || return ()
+    return (get(s.cache, :alpha, volume_integral.indicator.cache.alpha),)
+end
+
 # Trixi's 1D TreeMesh methods of these two functions take no backend argument.
 function cpu_prolong2interfaces!(s)
     ndims(s.mesh) == 1 && return Trixi.prolong2interfaces!(s.cache, s.u, s.mesh, s.equations, s.solver)
@@ -33,16 +41,6 @@ function cpu_calc_interface_flux!(s)
     return Trixi.calc_interface_flux!(nothing, args...)
 end
 
-# Output of the volume integral: `du`, and for shock capturing also the blending factors `alpha`. A wrong
-# `alpha` does not change `du` where the DG and FV operators agree, e.g. in elements with a constant state.
-volume_integral_outputs(s) = volume_integral_outputs(s, s.solver.volume_integral)
-volume_integral_outputs(s, volume_integral) = (s.du,)
-function volume_integral_outputs(s, volume_integral::Trixi.VolumeIntegralShockCapturingHGType)
-    # The GPU keeps `alpha` in its own cache, Trixi in the cache of the indicator.
-    alpha = hasproperty(s.cache, :alpha) ? s.cache.alpha : volume_integral.indicator.cache.alpha
-    return (s.du, alpha)
-end
-
 # The stages of `rhs!` in call order. Each stage runs on the GPU and on the CPU, then its
 # outputs are compared. Mortar stages only exist in 2D and 3D.
 const RHS_STAGES = [
@@ -50,7 +48,7 @@ const RHS_STAGES = [
      gpu = s -> TrixiCUDA.calc_volume_integral!(s.du, s.u, s.mesh, s.equations, s.solver.volume_integral, s.solver, s.cache),
      cpu = s -> Trixi.calc_volume_integral!(nothing, s.du, s.u, s.mesh, nonconservative(s), s.equations,
                                             s.solver.volume_integral, s.solver, s.cache),
-     outputs = volume_integral_outputs),
+     outputs = s -> (s.du, blending_factors(s)...)),
     (name = "prolong to interfaces", dims = 1:3,
      gpu = s -> TrixiCUDA.prolong2interfaces!(s.cache, s.u, s.mesh, s.equations, s.solver),
      cpu = cpu_prolong2interfaces!,

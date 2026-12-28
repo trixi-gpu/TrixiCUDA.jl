@@ -384,7 +384,7 @@ function volume_integral_shock_capturing_kernel!(du, u, alpha, atol, derivative_
                                                  equations::AbstractEquations{1},
                                                  volume_flux_dg::Any, volume_flux_fv::Any,
                                                  ::Val{N}, ::Val{E}) where {N, E}
-    # N: nodes per element per direction, E: elements per block
+    # N: nodes per element per direction, E: elements per block.
     RealT = eltype(du)
 
     # The last receive slot is for the FV flux from the left neighbour.
@@ -396,13 +396,13 @@ function volume_integral_shock_capturing_kernel!(du, u, alpha, atol, derivative_
     active = k <= size(du, 3) # the last block may be partially filled
     k = min(k, size(du, 3)) # extra slots repeat the last element
 
-    # Number of node l in the block (in 1D, a line is an element slot)
+    # Number of node l in the block (in 1D, a line is an element slot).
     @inline node_x(l, line) = l + (line - 1) * N
     n = node_x(i, e) # own node
 
-    # Blending factor, set to zero (pure DG) if it is close to zero
+    # Blending factor, pure DG if it is close to zero.
     alpha_element = @inbounds alpha[k]
-    alpha_element = ifelse(isapprox(alpha_element, 0, atol = atol), zero(alpha_element), alpha_element)
+    dg_only = isapprox(alpha_element, 0, atol = atol)
 
     # Extra slots run every phase and only skip the final store.
     u_node = get_node_vars_inbounds(u, equations, i, k)
@@ -411,7 +411,7 @@ function volume_integral_shock_capturing_kernel!(du, u, alpha, atol, derivative_
     end
     sync_threads()
 
-    # Access to the shared buffers
+    # Access to the shared buffers.
     @inline u_at(n_l) = SVector(ntuple(@inline(v -> @inbounds(shmem_u[n_l, v])),
                                        Val(nvariables(equations))))
     @inline function send_at!(n_l, s, flux)
@@ -429,19 +429,23 @@ function volume_integral_shock_capturing_kernel!(du, u, alpha, atol, derivative_
     # FV part: compute the flux to the right neighbour and send it there (zero for i = N).
     l = i + 1 > N ? i + 1 - N : i + 1 # right neighbour
     fstar1_L_node = zero(u_node)
-    if i < N
-        fstar1_L_node = volume_flux_fv(u_node, u_at(node_x(l, e)), 1, equations)
+    if !dg_only
+        if i < N
+            fstar1_L_node = volume_flux_fv(u_node, u_at(node_x(l, e)), 1, equations)
+        end
+        send_at!(node_x(l, e), N ÷ 2 + 1, fstar1_L_node)
     end
-    send_at!(node_x(l, e), N ÷ 2 + 1, fstar1_L_node)
     sync_threads()
 
     # DG part: add the received fluxes.
     du_node = add_received_fluxes_line(du_node, received, derivative_split, i, Val(N))
 
     # Blend DG and FV.
-    fstar1_R_node = received(N ÷ 2 + 1)
-    factor_fv = alpha_element * @inbounds(inverse_weights[i])
-    du_node = muladd.(factor_fv, fstar1_L_node - fstar1_R_node, (1 - alpha_element) * du_node)
+    if !dg_only
+        fstar1_R_node = received(N ÷ 2 + 1)
+        factor_fv = alpha_element * @inbounds(inverse_weights[i])
+        du_node = muladd.(factor_fv, fstar1_L_node - fstar1_R_node, (1 - alpha_element) * du_node)
+    end
 
     if active
         for v in Base.OneTo(nvariables(equations))
@@ -459,7 +463,7 @@ function volume_integral_shock_capturing_kernel!(du, u, alpha, atol, derivative_
                                                  volume_flux_dg::Any, noncons_flux_dg::Any,
                                                  volume_flux_fv::Any, noncons_flux_fv::Any,
                                                  ::Val{N}, ::Val{E}) where {N, E}
-    # N: nodes per element per direction, E: elements per block
+    # N: nodes per element per direction, E: elements per block.
     RealT = eltype(du)
 
     # The last receive slot is for the FV flux from the left neighbour.
@@ -471,13 +475,13 @@ function volume_integral_shock_capturing_kernel!(du, u, alpha, atol, derivative_
     active = k <= size(du, 3) # the last block may be partially filled
     k = min(k, size(du, 3)) # extra slots repeat the last element
 
-    # Number of node l in the block (in 1D, a line is an element slot)
+    # Number of node l in the block (in 1D, a line is an element slot).
     @inline node_x(l, line) = l + (line - 1) * N
     n = node_x(i, e) # own node
 
-    # Blending factor, set to zero (pure DG) if it is close to zero
+    # Blending factor, pure DG if it is close to zero.
     alpha_element = @inbounds alpha[k]
-    alpha_element = ifelse(isapprox(alpha_element, 0, atol = atol), zero(alpha_element), alpha_element)
+    dg_only = isapprox(alpha_element, 0, atol = atol)
 
     # Extra slots run every phase and only skip the final store.
     u_node = get_node_vars_inbounds(u, equations, i, k)
@@ -486,7 +490,7 @@ function volume_integral_shock_capturing_kernel!(du, u, alpha, atol, derivative_
     end
     sync_threads()
 
-    # Access to the shared buffers
+    # Access to the shared buffers.
     @inline u_at(n_l) = SVector(ntuple(@inline(v -> @inbounds(shmem_u[n_l, v])),
                                        Val(nvariables(equations))))
     @inline function send_at!(n_l, s, flux)
@@ -507,19 +511,21 @@ function volume_integral_shock_capturing_kernel!(du, u, alpha, atol, derivative_
     l = i + 1 > N ? i + 1 - N : i + 1 # right neighbour
     fstar1_L_node = zero(u_node)
     fstar1_R_neighbor = zero(u_node)
-    if i < N
-        u_rr = u_at(node_x(l, e))
-        f1_node = volume_flux_fv(u_node, u_rr, 1, equations)
-        fstar1_L_node = muladd.(0.5f0, noncons_flux_fv(u_node, u_rr, 1, equations), f1_node)
-        fstar1_R_neighbor = muladd.(0.5f0, noncons_flux_fv(u_rr, u_node, 1, equations), f1_node)
+    if !dg_only
+        if i < N
+            u_rr = u_at(node_x(l, e))
+            f1_node = volume_flux_fv(u_node, u_rr, 1, equations)
+            fstar1_L_node = muladd.(0.5f0, noncons_flux_fv(u_node, u_rr, 1, equations), f1_node)
+            fstar1_R_neighbor = muladd.(0.5f0, noncons_flux_fv(u_rr, u_node, 1, equations), f1_node)
+        end
+        send_at!(node_x(l, e), N ÷ 2 + 1, fstar1_R_neighbor)
     end
-    send_at!(node_x(l, e), N ÷ 2 + 1, fstar1_R_neighbor)
     sync_threads()
 
     # DG part, symmetric: add the received fluxes.
     du_node = add_received_fluxes_line(du_node, received, derivative_split, i, Val(N))
 
-    # Loaded only here to save registers in the symmetric part
+    # Loaded only here to save registers in the symmetric part.
     dsplit_i = SVector(ntuple(@inline(l -> @inbounds(derivative_split[i, l])), Val(N)))
 
     # DG part, nonconservative: add the fluxes of all nodes, including l = i.
@@ -527,9 +533,11 @@ function volume_integral_shock_capturing_kernel!(du, u, alpha, atol, derivative_
     du_node = unrolled_muladd(0.5f0 .* dsplit_i, noncons_flux_l, Val(N), du_node)
 
     # Blend DG and FV.
-    fstar1_R_node = received(N ÷ 2 + 1)
-    factor_fv = alpha_element * @inbounds(inverse_weights[i])
-    du_node = muladd.(factor_fv, fstar1_L_node - fstar1_R_node, (1 - alpha_element) * du_node)
+    if !dg_only
+        fstar1_R_node = received(N ÷ 2 + 1)
+        factor_fv = alpha_element * @inbounds(inverse_weights[i])
+        du_node = muladd.(factor_fv, fstar1_L_node - fstar1_R_node, (1 - alpha_element) * du_node)
+    end
 
     if active
         for v in Base.OneTo(nvariables(equations))

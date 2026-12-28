@@ -1,4 +1,4 @@
-# https://github.com/trixi-framework/TrixiShallowWater.jl/blob/v0.3.3/examples/tree_1d_dgsem/elixir_shallowwater_shock_capturing.jl
+# https://github.com/trixi-framework/TrixiShallowWater.jl/blob/v0.3.4/examples/tree_1d_dgsem/elixir_shallowwater_shock_capturing.jl
 function (; polydeg = 4, initial_refinement_level = 3)
     # Stone throw with a discontinuous bottom topography
     function initial_condition_stone_throw_discontinuous_bottom(x, t,

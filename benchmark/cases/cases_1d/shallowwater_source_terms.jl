@@ -1,4 +1,4 @@
-# https://github.com/trixi-framework/TrixiShallowWater.jl/blob/v0.3.3/examples/tree_1d_dgsem/elixir_shallowwater_source_terms.jl
+# https://github.com/trixi-framework/TrixiShallowWater.jl/blob/v0.3.4/examples/tree_1d_dgsem/elixir_shallowwater_source_terms.jl
 function (; polydeg = 3, initial_refinement_level = 3)
     return (;
             equations = ShallowWaterEquations1D(gravity = 9.81),

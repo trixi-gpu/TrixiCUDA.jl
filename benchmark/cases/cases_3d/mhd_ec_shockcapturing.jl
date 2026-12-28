@@ -1,4 +1,4 @@
-# https://github.com/trixi-framework/Trixi.jl/blob/v0.17.19/examples/tree_3d_dgsem/elixir_mhd_ec_shockcapturing.jl
+# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.5/examples/tree_3d_dgsem/elixir_mhd_ec_shockcapturing.jl
 # Fix the GLM speed explicitly; RHS benchmarks do not run GlmSpeedCallback.
 function (; polydeg = 4, initial_refinement_level = 3)
     equations = IdealGlmMhdEquations3D(1.4; initial_c_h = 1.0)

@@ -1,4 +1,4 @@
-# https://github.com/trixi-framework/Trixi.jl/blob/v0.17.19/examples/tree_1d_dgsem/elixir_euler_blast_wave.jl
+# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.5/examples/tree_1d_dgsem/elixir_euler_blast_wave.jl
 function (; polydeg = 3, initial_refinement_level = 6)
     # Medium blast wave of Hennemann et al. (2021), Sec. 6.3
     function initial_condition_blast_wave(x, t, equations::CompressibleEulerEquations1D)

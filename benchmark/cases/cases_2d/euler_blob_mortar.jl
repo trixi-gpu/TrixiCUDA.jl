@@ -1,4 +1,4 @@
-# https://github.com/trixi-framework/Trixi.jl/blob/v0.17.19/examples/tree_2d_dgsem/elixir_euler_blob_mortar.jl
+# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.5/examples/tree_2d_dgsem/elixir_euler_blob_mortar.jl
 function (; polydeg = 3, initial_refinement_level = 4)
     # Blob test case of Agertz et al. (2007)
     function initial_condition_blob(x, t, equations::CompressibleEulerEquations2D)

@@ -170,7 +170,7 @@ function volume_integral_flux_differencing_kernel!(du, u, derivative_split,
     end
     sync_threads()
 
-    # Access to the shared buffers by node number in the block
+    # Access to the shared buffers by node number in the block.
     @inline u_at(n_l) = SVector(ntuple(@inline(v -> @inbounds(shmem_u[n_l, v])),
                                        Val(nvariables(equations))))
     @inline function send_at!(n_l, s, flux)
@@ -229,7 +229,7 @@ function volume_integral_flux_differencing_kernel!(du, u, derivative_split,
     end
     sync_threads()
 
-    # Access to the shared buffers by node number in the block
+    # Access to the shared buffers by node number in the block.
     @inline u_at(n_l) = SVector(ntuple(@inline(v -> @inbounds(shmem_u[n_l, v])),
                                        Val(nvariables(equations))))
     @inline function send_at!(n_l, s, flux)

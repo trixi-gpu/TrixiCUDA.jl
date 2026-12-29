@@ -135,36 +135,20 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{3}, nonconservative_terms::
     alpha = calc_indicator_gpu!(indicator, u, mesh, equations, dg, cache)
     atol = max(100 * eps(RealT), eps(RealT)^convert(RealT, 0.75f0))
 
-    thread_per_block = size(du, 2)^3
-    shmem_per_block = (size(u, 2)^2 + size(u, 1) * size(u, 2)^2 * (size(u, 2) + 1) * 3 +
-                       size(u, 1) * size(u, 2)^3) * sizeof(RealT)
-    if thread_per_block <= STATIC_MAX_THREADS_PER_BLOCK && shmem_per_block <= STATIC_MAX_SHARED_MEMORY_PER_BLOCK
-        # Go with the optimized version (frequent use)
-        threads = (1, size(u, 2)^3, 1)
-        blocks = (size(u, 5), 1, 1)
-        volume_flux_integral_dgfv_kernel = @cuda launch=false volume_flux_integral_dgfv_kernel!(du,
-                                                                                                u,
-                                                                                                alpha,
-                                                                                                atol,
-                                                                                                derivative_split,
-                                                                                                inverse_weights,
-                                                                                                equations,
-                                                                                                volume_flux_dg,
-                                                                                                volume_flux_fv)
-        if CUDA.maxthreads(volume_flux_integral_dgfv_kernel) < thread_per_block
-            volume_flux_integral_dgfv_kernel = @cuda(launch=false, maxthreads=thread_per_block,
-                                                     volume_flux_integral_dgfv_kernel!(du, u, alpha,
-                                                                                       atol,
-                                                                                       derivative_split,
-                                                                                       inverse_weights,
-                                                                                       equations,
-                                                                                       volume_flux_dg,
-                                                                                       volume_flux_fv))
-        end
-        volume_flux_integral_dgfv_kernel(du, u, alpha, atol, derivative_split, inverse_weights,
-                                         equations, volume_flux_dg, volume_flux_fv;
-                                         threads = threads, blocks = blocks, shmem = shmem_per_block)
+    # 3D shape: threads (N, N, N * E). Shared memory per element: the states (one slab), N ÷ 2 receive
+    # slots per node for the DG fluxes and one for the FV fluxes, reused by each direction.
+    N = nnodes(dg.basis) # nodes per element per direction
+    E = shmem_elements(N^3, nvariables(equations), 2 + N ÷ 2, RealT, fld(64, N)) # elements per block
+
+    if E !== nothing
+        @cuda(threads=(N, N, N*E), blocks=cld(size(du, 5), E), maxthreads=N^3*E,
+              volume_integral_shock_capturing_kernel!(du, u, alpha, atol, derivative_split,
+                                                      inverse_weights, equations, volume_flux_dg,
+                                                      volume_flux_fv, Val(N), Val(E)))
     else
+        @warn "One element with N = $N nodes per direction does not fit into a block; " *
+              "using the unoptimized kernels." maxlog = 1
+
         volume_flux_integral_dgfv_fused_kernel = @cuda launch=false volume_flux_integral_dgfv_fused_kernel!(du,
                                                                                                             u,
                                                                                                             alpha,
@@ -199,41 +183,21 @@ function calc_volume_integral!(du, u, mesh::TreeMesh{3}, nonconservative_terms::
     alpha = calc_indicator_gpu!(indicator, u, mesh, equations, dg, cache)
     atol = max(100 * eps(RealT), eps(RealT)^convert(RealT, 0.75f0))
 
-    thread_per_block = size(du, 2)^3
-    shmem_per_block = (size(u, 2)^2 + size(u, 1) * size(u, 2)^2 * (size(u, 2) + 1) * 6 +
-                       size(u, 1) * size(u, 2)^3) * sizeof(RealT)
-    if thread_per_block <= STATIC_MAX_THREADS_PER_BLOCK && shmem_per_block <= STATIC_MAX_SHARED_MEMORY_PER_BLOCK
-        # Go with the optimized version (frequent use)
-        threads = (1, size(u, 2)^3, 1)
-        blocks = (size(u, 5), 1, 1)
-        volume_flux_integral_dgfv_kernel = @cuda launch=false volume_flux_integral_dgfv_kernel!(du,
-                                                                                                u,
-                                                                                                alpha,
-                                                                                                atol,
-                                                                                                derivative_split,
-                                                                                                inverse_weights,
-                                                                                                equations,
-                                                                                                volume_flux_dg,
-                                                                                                noncons_flux_dg,
-                                                                                                volume_flux_fv,
-                                                                                                noncons_flux_fv)
-        if CUDA.maxthreads(volume_flux_integral_dgfv_kernel) < thread_per_block
-            volume_flux_integral_dgfv_kernel = @cuda(launch=false, maxthreads=thread_per_block,
-                                                     volume_flux_integral_dgfv_kernel!(du, u, alpha,
-                                                                                       atol,
-                                                                                       derivative_split,
-                                                                                       inverse_weights,
-                                                                                       equations,
-                                                                                       volume_flux_dg,
-                                                                                       noncons_flux_dg,
-                                                                                       volume_flux_fv,
-                                                                                       noncons_flux_fv))
-        end
-        volume_flux_integral_dgfv_kernel(du, u, alpha, atol, derivative_split, inverse_weights,
-                                         equations, volume_flux_dg, noncons_flux_dg, volume_flux_fv,
-                                         noncons_flux_fv;
-                                         threads = threads, blocks = blocks, shmem = shmem_per_block)
+    # 3D shape: threads (N, N, N * E). Shared memory per element: the states (one slab), N ÷ 2 receive
+    # slots per node for the DG fluxes and one for the FV fluxes, reused by each direction.
+    N = nnodes(dg.basis) # nodes per element per direction
+    E = shmem_elements(N^3, nvariables(equations), 2 + N ÷ 2, RealT, fld(64, N)) # elements per block
+
+    if E !== nothing
+        @cuda(threads=(N, N, N*E), blocks=cld(size(du, 5), E), maxthreads=N^3*E,
+              volume_integral_shock_capturing_kernel!(du, u, alpha, atol, derivative_split,
+                                                      inverse_weights, equations, volume_flux_dg,
+                                                      noncons_flux_dg, volume_flux_fv, noncons_flux_fv,
+                                                      Val(N), Val(E)))
     else
+        @warn "One element with N = $N nodes per direction does not fit into a block; " *
+              "using the unoptimized kernels." maxlog = 1
+
         volume_flux_integral_dgfv_fused_kernel = @cuda launch=false volume_flux_integral_dgfv_fused_kernel!(du,
                                                                                                             u,
                                                                                                             alpha,

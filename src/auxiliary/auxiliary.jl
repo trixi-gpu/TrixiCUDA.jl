@@ -124,6 +124,34 @@ end
     return acc
 end
 
+# FV flux from node i to its right neighbour in one direction. Returns the left-sided flux and sends
+# the right-sided one to the neighbour, in the last slot N ÷ 2 + 1 (zero for i = N).
+@inline function fv_flux_right!(send!, u_at, node, u_i, i, line, orientation, equations,
+                                volume_flux_fv::Any, ::Val{N}) where {N}
+    l = i < N ? i + 1 : 1 # right neighbour
+    fstar_L = zero(u_i)
+    if i < N
+        fstar_L = volume_flux_fv(u_i, u_at(node(l, line)), orientation, equations)
+    end
+    send!(node(l, line), N ÷ 2 + 1, fstar_L) # the same flux on both sides
+    return fstar_L
+end
+
+# Same with nonconservative terms, where the two sides differ.
+@inline function fv_flux_right!(send!, u_at, node, u_i, i, line, orientation, equations,
+                                volume_flux_fv::Any, noncons_flux_fv::Any, ::Val{N}) where {N}
+    l = i < N ? i + 1 : 1 # right neighbour
+    fstar_L, fstar_R = zero(u_i), zero(u_i)
+    if i < N
+        u_rr = u_at(node(l, line))
+        flux_fv = volume_flux_fv(u_i, u_rr, orientation, equations)
+        fstar_L = muladd.(0.5f0, noncons_flux_fv(u_i, u_rr, orientation, equations), flux_fv)
+        fstar_R = muladd.(0.5f0, noncons_flux_fv(u_rr, u_i, orientation, equations), flux_fv)
+    end
+    send!(node(l, line), N ÷ 2 + 1, fstar_R)
+    return fstar_L
+end
+
 # TODO: This is going to be deprecated once all the kernels are updated to use 
 # `get_node_vars_inbounds` instead of `get_node_vars`.
 @inline function get_node_vars(u, equations, indices...)

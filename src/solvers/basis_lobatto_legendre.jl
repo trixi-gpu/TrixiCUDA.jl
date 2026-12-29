@@ -13,7 +13,7 @@ struct LobattoLegendreBasisGPU{RealT <: Real, NNODES,
     # Set as GPU array type
     inverse_weights::VectorT
 
-    # CPU array, still used by the indicator in 2D and 3D
+    # CPU array, only used by the fallback of the indicator
     inverse_vandermonde_legendre::InverseVandermondeLegendre
 
     # Set as GPU array type

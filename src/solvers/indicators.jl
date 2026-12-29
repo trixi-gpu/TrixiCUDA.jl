@@ -2,8 +2,9 @@
 # Note that maybe we should consider optimizing these original CPU code to
 # get it better run on GPU.
 
-# Compute the raw indicator values on the host (2D and 3D). The smoothing step from Trixi.jl is
-# applied on the GPU afterwards, see `calc_indicator_gpu!` and `apply_smoothing_gpu!`.
+# Compute the raw indicator values on the host. This is only the fallback for elements that do not
+# fit into a block, see `calc_raw_indicator_gpu!`. The smoothing step from Trixi.jl is applied on the
+# GPU afterwards, see `apply_smoothing_gpu!`.
 function (indicator_hg::IndicatorHennemannGassner)(u, mesh, equations, dg::DGSEM{<:LobattoLegendreBasisGPU}, cache;
                                                    kwargs...)
     (; alpha) = indicator_hg.cache
@@ -46,8 +47,8 @@ function calc_indicator_gpu!(indicator_hg::IndicatorHennemannGassner, u, mesh, e
 end
 
 # Raw indicator values, before the smoothing
-function calc_raw_indicator_gpu!(alpha, indicator_hg, u, mesh::TreeMesh{1}, equations,
-                                 dg::DGSEM, cache)
+function calc_raw_indicator_gpu!(alpha, indicator_hg, u, mesh::TreeMesh{NDIMS}, equations,
+                                 dg::DGSEM, cache) where {NDIMS}
     (; alpha_max, alpha_min, variable) = indicator_hg
     (; inverse_vandermonde_legendre_gpu) = dg.basis
     RealT = eltype(alpha)
@@ -57,25 +58,25 @@ function calc_raw_indicator_gpu!(alpha, indicator_hg, u, mesh::TreeMesh{1}, equa
     o_0001 = convert(RealT, 0.0001)
     parameter_s = log((1 - o_0001) / o_0001)
 
-    # 1D shape: threads (N, E, 1). Shared memory per node: the indicator variable and its mode,
-    # so one element always fits into a block.
+    # Shape: threads (N, E, 1) in 1D, (N, N, E) in 2D and (N, N, N * E) in 3D. Shared memory per node:
+    # two values, the indicator variable and its mode.
     N = nnodes(dg.basis) # nodes per element per direction
-    E = shmem_elements(N, 1, 2, RealT, 1024, true) # elements per block
+    max_layout = NDIMS == 1 ? 1024 : (NDIMS == 2 ? 64 : fld(64, N))
+    E = shmem_elements(N^NDIMS, 1, 2, RealT, max_layout, true) # elements per block
 
-    @cuda(threads=(N, E, 1), blocks=cld(size(u, 3), E), maxthreads=N*E,
-          indicator_hennemann_gassner_kernel!(alpha, u, inverse_vandermonde_legendre_gpu,
-                                              -parameter_s/threshold, threshold,
-                                              convert(RealT, alpha_min), convert(RealT, alpha_max),
-                                              equations, variable, Val(N), Val(E)))
+    if E !== nothing
+        threads = NDIMS == 1 ? (N, E, 1) : (NDIMS == 2 ? (N, N, E) : (N, N, N * E))
+        @cuda(threads=threads, blocks=cld(size(u, NDIMS+2), E), maxthreads=N^NDIMS*E,
+              indicator_hennemann_gassner_kernel!(alpha, u, inverse_vandermonde_legendre_gpu,
+                                                  -parameter_s/threshold, threshold,
+                                                  convert(RealT, alpha_min), convert(RealT, alpha_max),
+                                                  equations, variable, Val(N), Val(E)))
+    else
+        @warn "One element with N = $N nodes per direction does not fit into a block; " *
+              "computing the indicator on the CPU." maxlog = 1
 
-    return nothing
-end
-
-function calc_raw_indicator_gpu!(alpha, indicator_hg, u, mesh::Union{TreeMesh{2}, TreeMesh{3}}, equations,
-                                 dg::DGSEM, cache)
-    # TODO: The indicator values are computed on the host, so `u` is copied to the host
-    # (with a new allocation) on every RHS call. Compute them on the GPU instead, as in 1D.
-    copyto!(alpha, indicator_hg(Array(u), mesh, equations, dg, cache))
+        copyto!(alpha, indicator_hg(Array(u), mesh, equations, dg, cache))
+    end
 
     return nothing
 end
@@ -117,6 +118,25 @@ function smooth_mortars_gpu!(alpha, alpha_tmp, neighbor_ids)
                              kernel_configurator_1d(smoothing_mortars_kernel, size(neighbor_ids, 2))...)
 
     return nothing
+end
+
+# Blending factor of an element from the energies of its modes: all modes, without the highest mode,
+# and without the two highest modes (in each direction).
+@inline function hennemann_gassner_alpha(total_energy, total_energy_clip1, total_energy_clip2, slope,
+                                         threshold, alpha_min, alpha_max)
+    # Share of the energy in the highest modes.
+    energy_frac_1 = ifelse(iszero(total_energy), zero(total_energy),
+                           (total_energy - total_energy_clip1) / total_energy)
+    energy_frac_2 = ifelse(iszero(total_energy_clip1), zero(total_energy),
+                           (total_energy_clip1 - total_energy_clip2) / total_energy_clip1)
+    energy = max(energy_frac_1, energy_frac_2)
+
+    alpha = 1 / (1 + exp(slope * (energy - threshold)))
+
+    # Pure DG and pure FV if the value is close to them, then clip to the allowed maximum.
+    alpha = ifelse(alpha < alpha_min, zero(alpha), alpha)
+    alpha = ifelse(alpha > 1 - alpha_min, one(alpha), alpha)
+    return min(alpha_max, alpha)
 end
 
 # Kernel for the raw Hennemann-Gassner indicator using shared memory.
@@ -162,19 +182,150 @@ function indicator_hennemann_gassner_kernel!(alpha, u, inverse_vandermonde, slop
         total_energy_clip1 = muladd(modal_at(N - 1), modal_at(N - 1), total_energy_clip2)
         total_energy = muladd(modal_at(N), modal_at(N), total_energy_clip1)
 
-        # Share of the energy in the highest modes.
-        energy_frac_1 = ifelse(iszero(total_energy), zero(RealT),
-                               (total_energy - total_energy_clip1) / total_energy)
-        energy_frac_2 = ifelse(iszero(total_energy_clip1), zero(RealT),
-                               (total_energy_clip1 - total_energy_clip2) / total_energy_clip1)
-        energy = max(energy_frac_1, energy_frac_2)
+        @inbounds alpha[element] = hennemann_gassner_alpha(total_energy, total_energy_clip1, total_energy_clip2,
+                                                           slope, threshold, alpha_min, alpha_max)
+    end
 
-        alpha_element = 1 / (1 + exp(slope * (energy - threshold)))
+    return nothing
+end
 
-        # Pure DG and pure FV if the value is close to them, then clip to the allowed maximum.
-        alpha_element = ifelse(alpha_element < alpha_min, zero(RealT), alpha_element)
-        alpha_element = ifelse(alpha_element > 1 - alpha_min, one(RealT), alpha_element)
-        @inbounds alpha[element] = min(alpha_max, alpha_element)
+function indicator_hennemann_gassner_kernel!(alpha, u, inverse_vandermonde, slope, threshold,
+                                             alpha_min, alpha_max, equations::AbstractEquations{2},
+                                             variable::Any, ::Val{N}, ::Val{E}) where {N, E}
+    # N: nodes per element per direction, E: elements per block.
+    RealT = eltype(alpha)
+
+    # Each step reads one buffer and writes the other one.
+    shmem_a = CuStaticSharedArray(RealT, (N^2 * E,)) # indicator variable, in the end its Legendre modes
+    shmem_b = CuStaticSharedArray(RealT, (N^2 * E,)) # converted in x-direction
+
+    i, j, e = threadIdx().x, threadIdx().y, threadIdx().z # node (i, j), element slot in the block
+    k = min((blockIdx().x - 1) * E + e, size(u, 4)) # global element, extra slots repeat the last one
+
+    # Number of node (l, m) of an element slot in the block.
+    @inline node(l, m, slot) = l + (m - 1) * N + (slot - 1) * N^2
+    n = node(i, j, e) # own node
+
+    # Evaluate the indicator variable once per node and share it within the element.
+    u_node = get_node_vars_inbounds(u, equations, i, j, k)
+    @inbounds shmem_a[n] = variable(u_node, equations)
+    sync_threads()
+
+    # Convert to modal representation, one direction after the other: thread (i, j) computes mode (i, j).
+    row_i = SVector(ntuple(@inline(l -> @inbounds(inverse_vandermonde[i, l])), Val(N)))
+    @inline a_x(l) = @inbounds shmem_a[node(l, j, e)]
+    @inbounds shmem_b[n] = unrolled_muladd(row_i, a_x, Val(N), zero(RealT)) # x-direction
+    sync_threads()
+
+    row_j = SVector(ntuple(@inline(l -> @inbounds(inverse_vandermonde[j, l])), Val(N)))
+    @inline b_y(l) = @inbounds shmem_b[node(i, l, e)]
+    @inbounds shmem_a[n] = unrolled_muladd(row_j, b_y, Val(N), zero(RealT)) # y-direction
+    sync_threads()
+
+    # One thread per element does the rest. These are the first E threads of the block, so that the
+    # other warps skip the divisions and the exponential.
+    element = (blockIdx().x - 1) * E + n
+    if n <= E && element <= size(u, 4)
+        @inline modal_at(l, m) = @inbounds shmem_a[node(l, m, n)]
+
+        # Add the energies of the modes whose highest index is M.
+        @inline function add_energy(energy, M)
+            for l in 1:M
+                energy = muladd(modal_at(l, M), modal_at(l, M), energy)
+            end
+            for m in 1:(M - 1)
+                energy = muladd(modal_at(M, m), modal_at(M, m), energy)
+            end
+            return energy
+        end
+
+        # Energies without the two highest modes, without the highest mode, and of all modes.
+        total_energy_clip2 = zero(RealT)
+        for M in 1:(N - 2)
+            total_energy_clip2 = add_energy(total_energy_clip2, M)
+        end
+        total_energy_clip1 = add_energy(total_energy_clip2, N - 1)
+        total_energy = add_energy(total_energy_clip1, N)
+
+        @inbounds alpha[element] = hennemann_gassner_alpha(total_energy, total_energy_clip1, total_energy_clip2,
+                                                           slope, threshold, alpha_min, alpha_max)
+    end
+
+    return nothing
+end
+
+function indicator_hennemann_gassner_kernel!(alpha, u, inverse_vandermonde, slope, threshold,
+                                             alpha_min, alpha_max, equations::AbstractEquations{3},
+                                             variable::Any, ::Val{N}, ::Val{E}) where {N, E}
+    # N: nodes per element per direction, E: elements per block.
+    RealT = eltype(alpha)
+
+    # Each step reads one buffer and writes the other one.
+    shmem_a = CuStaticSharedArray(RealT, (N^3 * E,)) # indicator variable, then converted in x and y
+    shmem_b = CuStaticSharedArray(RealT, (N^3 * E,)) # converted in x, in the end the Legendre modes
+
+    # Node (i, j, k) and element slot e in the block, the thread index z carries both k and e.
+    i, j = threadIdx().x, threadIdx().y
+    k = (threadIdx().z - 1) % N + 1
+    e = (threadIdx().z - 1) ÷ N + 1
+    element = min((blockIdx().x - 1) * E + e, size(u, 5)) # global element, extra slots repeat the last one
+
+    # Number of node (l, m, o) of an element slot in the block.
+    @inline node(l, m, o, slot) = l + (m - 1) * N + (o - 1) * N^2 + (slot - 1) * N^3
+    n = node(i, j, k, e) # own node
+
+    # Evaluate the indicator variable once per node and share it within the element.
+    u_node = get_node_vars_inbounds(u, equations, i, j, k, element)
+    @inbounds shmem_a[n] = variable(u_node, equations)
+    sync_threads()
+
+    # Convert to modal representation, one direction after the other: thread (i, j, k) computes
+    # mode (i, j, k).
+    row_i = SVector(ntuple(@inline(l -> @inbounds(inverse_vandermonde[i, l])), Val(N)))
+    @inline a_x(l) = @inbounds shmem_a[node(l, j, k, e)]
+    @inbounds shmem_b[n] = unrolled_muladd(row_i, a_x, Val(N), zero(RealT)) # x-direction
+    sync_threads()
+
+    row_j = SVector(ntuple(@inline(l -> @inbounds(inverse_vandermonde[j, l])), Val(N)))
+    @inline b_y(l) = @inbounds shmem_b[node(i, l, k, e)]
+    @inbounds shmem_a[n] = unrolled_muladd(row_j, b_y, Val(N), zero(RealT)) # y-direction
+    sync_threads()
+
+    row_k = SVector(ntuple(@inline(l -> @inbounds(inverse_vandermonde[k, l])), Val(N)))
+    @inline a_z(l) = @inbounds shmem_a[node(i, j, l, e)]
+    @inbounds shmem_b[n] = unrolled_muladd(row_k, a_z, Val(N), zero(RealT)) # z-direction
+    sync_threads()
+
+    # One thread per element does the rest. These are the first E threads of the block, so that the
+    # other warps skip the divisions and the exponential.
+    element = (blockIdx().x - 1) * E + n
+    if n <= E && element <= size(u, 5)
+        @inline modal_at(l, m, o) = @inbounds shmem_b[node(l, m, o, n)]
+
+        # Add the energies of the modes whose highest index is M.
+        @inline function add_energy(energy, M)
+            for m in 1:M, l in 1:M
+                energy = muladd(modal_at(l, m, M), modal_at(l, m, M), energy)
+            end
+            for o in 1:(M - 1), l in 1:M
+                energy = muladd(modal_at(l, M, o), modal_at(l, M, o), energy)
+            end
+            for o in 1:(M - 1), m in 1:(M - 1)
+                energy = muladd(modal_at(M, m, o), modal_at(M, m, o), energy)
+            end
+            return energy
+        end
+
+        # Energies without the two highest modes, without the highest mode, and of all modes.
+        total_energy_clip2 = zero(RealT)
+        for M in 1:(N - 2)
+            total_energy_clip2 = add_energy(total_energy_clip2, M)
+        end
+        total_energy_clip1 = add_energy(total_energy_clip2, N - 1)
+        total_energy = add_energy(total_energy_clip1, N)
+
+        @inbounds alpha[element] = hennemann_gassner_alpha(total_energy, total_energy_clip1, total_energy_clip2,
+                                                           slope, threshold, alpha_min, alpha_max)
     end
 
     return nothing

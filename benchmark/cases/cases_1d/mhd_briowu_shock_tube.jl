@@ -1,4 +1,4 @@
-# https://github.com/trixi-framework/Trixi.jl/blob/v0.17.19/examples/tree_1d_dgsem/elixir_mhd_briowu_shock_tube.jl
+# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.5/examples/tree_1d_dgsem/elixir_mhd_briowu_shock_tube.jl
 function (; polydeg = 4, initial_refinement_level = 4)
     # Compound shock tube of Brio and Wu (1988), Sec. V
     function initial_condition_briowu_shock_tube(x, t, equations::IdealGlmMhdEquations1D)

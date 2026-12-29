@@ -46,7 +46,7 @@ function calc_indicator_gpu!(indicator_hg::IndicatorHennemannGassner, u, mesh, e
 end
 
 # Raw indicator values, before the smoothing
-function calc_raw_indicator_gpu!(alpha, indicator_hg, u, mesh::TreeMesh{1}, equations, 
+function calc_raw_indicator_gpu!(alpha, indicator_hg, u, mesh::TreeMesh{1}, equations,
                                  dg::DGSEM, cache)
     (; alpha_max, alpha_min, variable) = indicator_hg
     (; inverse_vandermonde_legendre_gpu) = dg.basis
@@ -64,7 +64,7 @@ function calc_raw_indicator_gpu!(alpha, indicator_hg, u, mesh::TreeMesh{1}, equa
 
     @cuda(threads=(N, E, 1), blocks=cld(size(u, 3), E), maxthreads=N*E,
           indicator_hennemann_gassner_kernel!(alpha, u, inverse_vandermonde_legendre_gpu,
-                                              -parameter_s / threshold, threshold,
+                                              -parameter_s/threshold, threshold,
                                               convert(RealT, alpha_min), convert(RealT, alpha_max),
                                               equations, variable, Val(N), Val(E)))
 

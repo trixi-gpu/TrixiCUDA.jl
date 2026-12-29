@@ -41,7 +41,8 @@ function init_device()
     end
 end
 
-Base.@assume_effects :foldable function shmem_elements(nodes, nvars, nslabs, RealT, max_layout)
+Base.@assume_effects :foldable function shmem_elements(nodes, nvars, nslabs, RealT, max_layout,
+                                                       element_step = false)
     bytes = nvars * nodes * nslabs * sizeof(RealT) # shared memory per element
     max_E = min(fld(STATIC_MAX_THREADS_PER_BLOCK, nodes), # threads per block
                 fld(STATIC_MAX_SHARED_MEMORY_PER_BLOCK, bytes), # shared memory per block
@@ -53,6 +54,8 @@ Base.@assume_effects :foldable function shmem_elements(nodes, nvars, nslabs, Rea
     for E in 1:max_E
         lanes = STATIC_WARP_SIZE * cld(nodes * E, STATIC_WARP_SIZE) # lanes per block
         use = nodes * E / lanes
+        # In a step with one thread per element, only E threads work.
+        element_step && (use = min(use, E / (STATIC_WARP_SIZE * cld(E, STATIC_WARP_SIZE))))
         lanes >= STATIC_MIN_THREADS_PER_BLOCK && use >= MIN_LANE_USE && return E
         use > best_use && ((best_E, best_use) = (E, use))
     end

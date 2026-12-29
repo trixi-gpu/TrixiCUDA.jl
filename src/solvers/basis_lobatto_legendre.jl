@@ -13,7 +13,7 @@ struct LobattoLegendreBasisGPU{RealT <: Real, NNODES,
     # Set as GPU array type
     inverse_weights::VectorT
 
-    # CPU array, can adapt to a GPU type if needed
+    # CPU array, still used by the indicator in 2D and 3D
     inverse_vandermonde_legendre::InverseVandermondeLegendre
 
     # Set as GPU array type
@@ -21,6 +21,7 @@ struct LobattoLegendreBasisGPU{RealT <: Real, NNODES,
     derivative_split::DerivativeMatrix
     derivative_split_transpose::DerivativeMatrix
     derivative_hat::DerivativeMatrix
+    inverse_vandermonde_legendre_gpu::DerivativeMatrix
 end
 
 function LobattoLegendreBasisGPU(RealT, polydeg::Integer)
@@ -41,9 +42,7 @@ function LobattoLegendreBasisGPU(RealT, polydeg::Integer)
     derivative_split = CuArray{RealT}(derivative_split_)
     derivative_split_transpose = CuArray{RealT}(derivative_split_')
     derivative_hat = CuArray{RealT}(derivative_hat_)
-
-    # Avoid scalar indexing
-    # inverse_vandermonde_legendre = CuArray{RealT}(inverse_vandermonde_legendre_)
+    inverse_vandermonde_legendre_gpu = CuArray{RealT}(inverse_vandermonde_legendre_)
 
     return LobattoLegendreBasisGPU{RealT, nnodes_, typeof(inverse_weights),
                                    typeof(inverse_vandermonde_legendre_),
@@ -53,7 +52,8 @@ function LobattoLegendreBasisGPU(RealT, polydeg::Integer)
                                                               derivative_matrix,
                                                               derivative_split,
                                                               derivative_split_transpose,
-                                                              derivative_hat)
+                                                              derivative_hat,
+                                                              inverse_vandermonde_legendre_gpu)
 end
 
 LobattoLegendreBasisGPU(polydeg::Integer) = LobattoLegendreBasisGPU(Float64, polydeg) # Float32 ?

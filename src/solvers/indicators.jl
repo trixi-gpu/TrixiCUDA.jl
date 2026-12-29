@@ -2,7 +2,7 @@
 # Note that maybe we should consider optimizing these original CPU code to
 # get it better run on GPU.
 
-# Compute the raw indicator values on the host. The smoothing step from Trixi.jl is
+# Compute the raw indicator values on the host (2D and 3D). The smoothing step from Trixi.jl is
 # applied on the GPU afterwards, see `calc_indicator_gpu!` and `apply_smoothing_gpu!`.
 function (indicator_hg::IndicatorHennemannGassner)(u, mesh, equations, dg::DGSEM{<:LobattoLegendreBasisGPU}, cache;
                                                    kwargs...)
@@ -36,16 +36,48 @@ end
 function calc_indicator_gpu!(indicator_hg::IndicatorHennemannGassner, u, mesh, equations,
                              dg::DGSEM, cache)
     (; alpha, alpha_tmp) = cache
-    # TODO: The indicator values are computed on the host, so `u` is copied to the host
-    # (with a new allocation) on every RHS call. Compute them on the GPU instead, or at 
-    # least reuse a preallocated host buffer.
-    copyto!(alpha, indicator_hg(Array(u), mesh, equations, dg, cache))
 
+    calc_raw_indicator_gpu!(alpha, indicator_hg, u, mesh, equations, dg, cache)
     if indicator_hg.alpha_smooth
         apply_smoothing_gpu!(mesh, alpha, alpha_tmp, dg, cache)
     end
 
     return alpha
+end
+
+# Raw indicator values, before the smoothing
+function calc_raw_indicator_gpu!(alpha, indicator_hg, u, mesh::TreeMesh{1}, equations, 
+                                 dg::DGSEM, cache)
+    (; alpha_max, alpha_min, variable) = indicator_hg
+    (; inverse_vandermonde_legendre_gpu) = dg.basis
+    RealT = eltype(alpha)
+
+    # TODO: Are there better values for Float32?
+    threshold = 0.5f0 * 10^(convert(RealT, -1.8) * nnodes(dg)^convert(RealT, 0.25))
+    o_0001 = convert(RealT, 0.0001)
+    parameter_s = log((1 - o_0001) / o_0001)
+
+    # 1D shape: threads (N, E, 1). Shared memory per node: the indicator variable and its mode,
+    # so one element always fits into a block.
+    N = nnodes(dg.basis) # nodes per element per direction
+    E = shmem_elements(N, 1, 2, RealT, 1024, true) # elements per block
+
+    @cuda(threads=(N, E, 1), blocks=cld(size(u, 3), E), maxthreads=N*E,
+          indicator_hennemann_gassner_kernel!(alpha, u, inverse_vandermonde_legendre_gpu,
+                                              -parameter_s / threshold, threshold,
+                                              convert(RealT, alpha_min), convert(RealT, alpha_max),
+                                              equations, variable, Val(N), Val(E)))
+
+    return nothing
+end
+
+function calc_raw_indicator_gpu!(alpha, indicator_hg, u, mesh::Union{TreeMesh{2}, TreeMesh{3}}, equations,
+                                 dg::DGSEM, cache)
+    # TODO: The indicator values are computed on the host, so `u` is copied to the host
+    # (with a new allocation) on every RHS call. Compute them on the GPU instead, as in 1D.
+    copyto!(alpha, indicator_hg(Array(u), mesh, equations, dg, cache))
+
+    return nothing
 end
 
 function apply_smoothing_gpu!(mesh::TreeMesh{1}, alpha, alpha_tmp, dg::DGSEM, cache)
@@ -87,12 +119,68 @@ function smooth_mortars_gpu!(alpha, alpha_tmp, neighbor_ids)
     return nothing
 end
 
-# Kernels for the smoothing. Each thread handles one interface or one mortar and raises
-# the alpha values of its neighbors with an atomic `max`. All values on the right-hand side
-# are read from `alpha_tmp`, which is not modified here, so the result does not depend on
-# the order in which the threads run and matches the serial loop in Trixi.jl.
+# Kernel for the raw Hennemann-Gassner indicator using shared memory.
+# Shape: one thread per node, multiple elements per block.
+function indicator_hennemann_gassner_kernel!(alpha, u, inverse_vandermonde, slope, threshold,
+                                             alpha_min, alpha_max, equations::AbstractEquations{1},
+                                             variable::Any, ::Val{N}, ::Val{E}) where {N, E}
+    # N: nodes per element per direction, E: elements per block.
+    RealT = eltype(alpha)
 
-# Kernel for smoothing across interfaces
+    shmem_value = CuStaticSharedArray(RealT, (N * E,)) # indicator variable at each node
+    shmem_modal = CuStaticSharedArray(RealT, (N * E,)) # its Legendre modes
+
+    i, e = threadIdx().x, threadIdx().y # node, element slot in the block
+    k = min((blockIdx().x - 1) * E + e, size(u, 3)) # global element, extra slots repeat the last one
+
+    # Number of node l in the block (in 1D, a line is an element slot).
+    @inline node_x(l, line) = l + (line - 1) * N
+    n = node_x(i, e) # own node
+
+    # Evaluate the indicator variable once per node and share it within the element.
+    u_node = get_node_vars_inbounds(u, equations, i, k)
+    @inbounds shmem_value[n] = variable(u_node, equations)
+    sync_threads()
+
+    # Convert to modal representation: thread i computes mode i.
+    row_i = SVector(ntuple(@inline(l -> @inbounds(inverse_vandermonde[i, l])), Val(N)))
+    @inline value_at(l) = @inbounds shmem_value[node_x(l, e)]
+    @inbounds shmem_modal[n] = unrolled_muladd(row_i, value_at, Val(N), zero(RealT))
+    sync_threads()
+
+    # One thread per element does the rest. These are the first E threads of the block, so that the
+    # other warps skip the divisions and the exponential.
+    element = (blockIdx().x - 1) * E + n
+    if n <= E && element <= size(u, 3)
+        @inline modal_at(l) = @inbounds shmem_modal[node_x(l, n)]
+
+        # Energies without the two highest modes, without the highest mode, and of all modes.
+        total_energy_clip2 = zero(RealT)
+        for l in 1:(N - 2)
+            total_energy_clip2 = muladd(modal_at(l), modal_at(l), total_energy_clip2)
+        end
+        total_energy_clip1 = muladd(modal_at(N - 1), modal_at(N - 1), total_energy_clip2)
+        total_energy = muladd(modal_at(N), modal_at(N), total_energy_clip1)
+
+        # Share of the energy in the highest modes.
+        energy_frac_1 = ifelse(iszero(total_energy), zero(RealT),
+                               (total_energy - total_energy_clip1) / total_energy)
+        energy_frac_2 = ifelse(iszero(total_energy_clip1), zero(RealT),
+                               (total_energy_clip1 - total_energy_clip2) / total_energy_clip1)
+        energy = max(energy_frac_1, energy_frac_2)
+
+        alpha_element = 1 / (1 + exp(slope * (energy - threshold)))
+
+        # Pure DG and pure FV if the value is close to them, then clip to the allowed maximum.
+        alpha_element = ifelse(alpha_element < alpha_min, zero(RealT), alpha_element)
+        alpha_element = ifelse(alpha_element > 1 - alpha_min, one(RealT), alpha_element)
+        @inbounds alpha[element] = min(alpha_max, alpha_element)
+    end
+
+    return nothing
+end
+
+# Kernel for smoothing across interfaces.
 function smoothing_interfaces_kernel!(alpha, alpha_tmp, neighbor_ids)
     k = (blockIdx().x - 1) * blockDim().x + threadIdx().x
 
@@ -100,15 +188,21 @@ function smoothing_interfaces_kernel!(alpha, alpha_tmp, neighbor_ids)
         @inbounds left = ldg_nc(neighbor_ids, 1, k)
         @inbounds right = ldg_nc(neighbor_ids, 2, k)
 
-        @inbounds CUDA.@atomic alpha[left] = max(alpha[left], 0.5f0 * alpha_tmp[right])
-        @inbounds CUDA.@atomic alpha[right] = max(alpha[right], 0.5f0 * alpha_tmp[left])
+        from_right = 0.5f0 * @inbounds(alpha_tmp[right])
+        from_left = 0.5f0 * @inbounds(alpha_tmp[left])
+
+        if from_right > @inbounds(alpha_tmp[left])
+            @inbounds CUDA.@atomic alpha[left] = max(alpha[left], from_right)
+        end
+        if from_left > @inbounds(alpha_tmp[right])
+            @inbounds CUDA.@atomic alpha[right] = max(alpha[right], from_left)
+        end
     end
 
     return nothing
 end
 
-# Kernel for smoothing across L2 mortars. The last row of `neighbor_ids` holds the large
-# element and the rows before it hold the small elements (2 in 2D, 4 in 3D).
+# Kernel for smoothing across L2 mortars.
 function smoothing_mortars_kernel!(alpha, alpha_tmp, neighbor_ids)
     k = (blockIdx().x - 1) * blockDim().x + threadIdx().x
 

@@ -426,14 +426,11 @@ function volume_integral_shock_capturing_kernel!(du, u, alpha, atol, derivative_
     du_node = volume_flux_pairs_packed!(send_at!, u_at, node_x, derivative_split, u_node, i, e,
                                         1, equations, volume_flux_dg, Val(N), Val(E), zero(u_node))
 
-    # FV part: compute the flux to the right neighbour and send it there (zero for i = N).
-    l = i + 1 > N ? i + 1 - N : i + 1 # right neighbour
-    fstar1_L_node = zero(u_node)
+    # FV part: compute the flux to the right neighbour and send it there.
+    fstar_L_node = zero(u_node)
     if !dg_only
-        if i < N
-            fstar1_L_node = volume_flux_fv(u_node, u_at(node_x(l, e)), 1, equations)
-        end
-        send_at!(node_x(l, e), N ÷ 2 + 1, fstar1_L_node)
+        fstar_L_node = fv_flux_right!(send_at!, u_at, node_x, u_node, i, e, 1, equations,
+                                      volume_flux_fv, Val(N))
     end
     sync_threads()
 
@@ -442,9 +439,9 @@ function volume_integral_shock_capturing_kernel!(du, u, alpha, atol, derivative_
 
     # Blend DG and FV.
     if !dg_only
-        fstar1_R_node = received(N ÷ 2 + 1)
+        fstar_R_node = received(N ÷ 2 + 1)
         factor_fv = alpha_element * @inbounds(inverse_weights[i])
-        du_node = muladd.(factor_fv, fstar1_L_node - fstar1_R_node, (1 - alpha_element) * du_node)
+        du_node = muladd.(factor_fv, fstar_L_node - fstar_R_node, (1 - alpha_element) * du_node)
     end
 
     if active
@@ -507,18 +504,11 @@ function volume_integral_shock_capturing_kernel!(du, u, alpha, atol, derivative_
                                         1, equations, volume_flux_dg, Val(N), Val(E), zero(u_node))
 
     # FV part: compute the fluxes to the right neighbour, keep the left-sided one and send the
-    # right-sided one there (zero for i = N).
-    l = i + 1 > N ? i + 1 - N : i + 1 # right neighbour
-    fstar1_L_node = zero(u_node)
-    fstar1_R_neighbor = zero(u_node)
+    # right-sided one there.
+    fstar_L_node = zero(u_node)
     if !dg_only
-        if i < N
-            u_rr = u_at(node_x(l, e))
-            f1_node = volume_flux_fv(u_node, u_rr, 1, equations)
-            fstar1_L_node = muladd.(0.5f0, noncons_flux_fv(u_node, u_rr, 1, equations), f1_node)
-            fstar1_R_neighbor = muladd.(0.5f0, noncons_flux_fv(u_rr, u_node, 1, equations), f1_node)
-        end
-        send_at!(node_x(l, e), N ÷ 2 + 1, fstar1_R_neighbor)
+        fstar_L_node = fv_flux_right!(send_at!, u_at, node_x, u_node, i, e, 1, equations,
+                                      volume_flux_fv, noncons_flux_fv, Val(N))
     end
     sync_threads()
 
@@ -534,9 +524,9 @@ function volume_integral_shock_capturing_kernel!(du, u, alpha, atol, derivative_
 
     # Blend DG and FV.
     if !dg_only
-        fstar1_R_node = received(N ÷ 2 + 1)
+        fstar_R_node = received(N ÷ 2 + 1)
         factor_fv = alpha_element * @inbounds(inverse_weights[i])
-        du_node = muladd.(factor_fv, fstar1_L_node - fstar1_R_node, (1 - alpha_element) * du_node)
+        du_node = muladd.(factor_fv, fstar_L_node - fstar_R_node, (1 - alpha_element) * du_node)
     end
 
     if active

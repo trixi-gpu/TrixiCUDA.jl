@@ -125,10 +125,11 @@ end
 end
 
 # FV flux from node i to its right neighbour in one direction. Returns the left-sided flux and sends
-# the right-sided one to the neighbour, in the last slot N ÷ 2 + 1 (zero for i = N).
+# the right-sided one to the neighbour, in the last slot N ÷ 2 + 1 (zero for i = N). The index of the
+# neighbour is written as in the pair loop, so that the compiler can reuse calculations.
 @inline function fv_flux_right!(send!, u_at, node, u_i, i, line, orientation, equations,
                                 volume_flux_fv::Any, ::Val{N}) where {N}
-    l = i < N ? i + 1 : 1 # right neighbour
+    l = i + 1 > N ? i + 1 - N : i + 1 # right neighbour
     fstar_L = zero(u_i)
     if i < N
         fstar_L = volume_flux_fv(u_i, u_at(node(l, line)), orientation, equations)
@@ -140,7 +141,7 @@ end
 # Same with nonconservative terms, where the two sides differ.
 @inline function fv_flux_right!(send!, u_at, node, u_i, i, line, orientation, equations,
                                 volume_flux_fv::Any, noncons_flux_fv::Any, ::Val{N}) where {N}
-    l = i < N ? i + 1 : 1 # right neighbour
+    l = i + 1 > N ? i + 1 - N : i + 1 # right neighbour
     fstar_L, fstar_R = zero(u_i), zero(u_i)
     if i < N
         u_rr = u_at(node(l, line))

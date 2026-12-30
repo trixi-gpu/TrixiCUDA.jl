@@ -1,4 +1,4 @@
-# https://github.com/trixi-framework/TrixiShallowWater.jl/blob/v0.3.3/examples/tree_1d_dgsem/elixir_shallowwater_ec.jl
+# https://github.com/trixi-framework/TrixiShallowWater.jl/blob/v0.3.4/examples/tree_1d_dgsem/elixir_shallowwater_ec.jl
 function (; polydeg = 4, initial_refinement_level = 4)
     # Keep topography discontinuities aligned with cell interfaces when changing the mesh.
     function initial_condition_ec_discontinuous_bottom(x, t,

@@ -1,4 +1,4 @@
-# https://github.com/trixi-framework/Trixi.jl/blob/v0.17.19/examples/tree_2d_dgsem/elixir_euler_sedov_blast_wave.jl
+# https://github.com/trixi-framework/Trixi.jl/blob/v0.18.5/examples/tree_2d_dgsem/elixir_euler_sedov_blast_wave.jl
 function (; polydeg = 3, initial_refinement_level = 6)
     # Sedov blast wave based on example 35.1.4 from Flash
     function initial_condition_sedov_blast_wave(x, t, equations::CompressibleEulerEquations2D)

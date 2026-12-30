@@ -59,6 +59,7 @@ MULTIPROCESSOR_COUNT::Int = 0
 const STATIC_WARP_SIZE = 32 # threads per warp
 const STATIC_MAX_THREADS_PER_BLOCK = 1024 # threads per block
 const STATIC_MAX_SHARED_MEMORY_PER_BLOCK = 48 * 1024 # bytes of static shared memory per block
+const STATIC_MAX_BLOCKS_Z = 65535 # blocks per launch in z (the same limit holds in y)
 
 # Block sizes for kernels that pack several elements into one block:
 # smallest block that can fill an SM, max threads ÷ max blocks per SM

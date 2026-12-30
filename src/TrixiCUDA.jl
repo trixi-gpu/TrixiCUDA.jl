@@ -51,39 +51,37 @@ import Trixi: get_nodes, nnodes, polydeg, eachnode, SolutionAnalyzer,
               create_cache_indicator, mesh_equations_solver_cache, wrap_array, wrap_array_native,
               integrate, integrate_via_indices, calc_error_norms, analyze_integrals, max_dt
 
-# Number of streaming multiprocessors (SMs) on the device, set in `init_device`
+# Number of streaming multiprocessors (SMs) on the device, set in `init_device`.
 MULTIPROCESSOR_COUNT::Int = 0
 
 # Hardware limits, fixed at compile time so that launch shapes fold to constants;
-# `init_device` warns if the device reports different values
+# `init_device` warns if the device reports different values.
 const STATIC_WARP_SIZE = 32 # threads per warp
 const STATIC_MAX_THREADS_PER_BLOCK = 1024 # threads per block
 const STATIC_MAX_SHARED_MEMORY_PER_BLOCK = 48 * 1024 # bytes of static shared memory per block
-const STATIC_MAX_BLOCKS_Z = 65535 # blocks per launch in z (the same limit holds in y)
 
-# Block sizes for kernels that pack several elements into one block:
-# smallest block that can fill an SM, max threads ÷ max blocks per SM
+# TODO: this constant is not checked in the package initialization process.
+const STATIC_MAX_BLOCKS_YZ = 65535 # blocks per launch in y and in z (x allows 2^31 - 1)
+
+# TODO: make these global constants vary with different GPU architectures.
+# Smallest block that can fill an SM, max threads per SM ÷ max blocks per SM.
 const STATIC_MIN_THREADS_PER_BLOCK = 64
-# largest block that leaves every thread all 255 registers under `maxthreads` (8 warps)
+# Largest block that leaves every thread all 255 registers under `maxthreads` (8 warps).
 const STATIC_MAX_PACKED_THREADS_PER_BLOCK = 256
-# least share of a block's warp lanes that must do work
+# Least share of a block's warp lanes that must do work.
 const MIN_LANE_USE = 0.97
 
-# Include other source files
 include("auxiliary/auxiliary.jl")
 include("semidiscretization/semidiscretization.jl")
 include("solvers/solvers.jl")
 include("callbacks_step/callbacks_step.jl")
 
-# Export the public APIs
 export LobattoLegendreBasisGPU
 export DGSEMGPU
 export SemidiscretizationHyperbolicGPU
 export semidiscretizeGPU
 
-# Get called every time the package is loaded
 function __init__()
-
     # Initialize the device properties
     init_device()
 end

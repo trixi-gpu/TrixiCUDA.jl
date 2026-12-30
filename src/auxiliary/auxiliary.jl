@@ -41,24 +41,6 @@ function init_device()
     end
 end
 
-Base.@assume_effects :foldable function shmem_elements(nodes, nvars, nslabs, RealT, max_layout)
-    bytes = nvars * nodes * nslabs * sizeof(RealT) # shared memory per element
-    max_E = min(fld(STATIC_MAX_THREADS_PER_BLOCK, nodes), # threads per block
-                fld(STATIC_MAX_SHARED_MEMORY_PER_BLOCK, bytes), # shared memory per block
-                max(1, fld(STATIC_MAX_PACKED_THREADS_PER_BLOCK, nodes)), # block size (never below one element)
-                max_layout) # thread shape
-    max_E >= 1 || return nothing # not even one element fits
-
-    best_E, best_use = 1, 0.0
-    for E in 1:max_E
-        lanes = STATIC_WARP_SIZE * cld(nodes * E, STATIC_WARP_SIZE) # lanes per block
-        use = nodes * E / lanes
-        lanes >= STATIC_MIN_THREADS_PER_BLOCK && use >= MIN_LANE_USE && return E
-        use > best_use && ((best_E, best_use) = (E, use))
-    end
-    return best_E
-end
-
 # Compute init + a[1] * b(1) + ... + a[N] * b(N) as one chain of fused multiply-adds, in this order
 # (the order of `@muladd` on the CPU). Pass the result of one call as `init` of the next to continue
 # the chain: a sum over several directions then needs no extra additions.

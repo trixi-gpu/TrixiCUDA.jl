@@ -170,7 +170,7 @@ function volume_integral_flux_differencing_kernel!(du, u, derivative_split,
     end
     sync_threads()
 
-    # Access to the shared buffers by node number in the block
+    # Access to the shared buffers by node number in the block.
     @inline u_at(n_l) = SVector(ntuple(@inline(v -> @inbounds(shmem_u[n_l, v])),
                                        Val(nvariables(equations))))
     @inline function send_at!(n_l, s, flux)
@@ -229,7 +229,7 @@ function volume_integral_flux_differencing_kernel!(du, u, derivative_split,
     end
     sync_threads()
 
-    # Access to the shared buffers by node number in the block
+    # Access to the shared buffers by node number in the block.
     @inline u_at(n_l) = SVector(ntuple(@inline(v -> @inbounds(shmem_u[n_l, v])),
                                        Val(nvariables(equations))))
     @inline function send_at!(n_l, s, flux)
@@ -319,92 +319,6 @@ function volume_flux_integral_dgfv_fused_kernel!(du, u, alpha, atol, derivative_
     return nothing
 end
 
-# Kernel for DG-FV volume integrals using shared memory
-function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split, inverse_weights,
-                                           equations::AbstractEquations{1},
-                                           volume_flux_dg::Any, volume_flux_fv::Any)
-    # Set tile width
-    tile_width = size(du, 2)
-    offset = 0 # offset bytes for shared memory
-
-    # Allocate dynamic shared memory
-    shmem_split = CuDynamicSharedArray(eltype(du), (tile_width, tile_width))
-    offset += sizeof(eltype(du)) * tile_width^2
-    shmem_fstar1 = CuDynamicSharedArray(eltype(du), (size(du, 1), tile_width + 1), offset)
-    offset += sizeof(eltype(du)) * size(du, 1) * (tile_width + 1)
-    shmem_value = CuDynamicSharedArray(eltype(du), (size(du, 1), tile_width), offset)
-
-    # Get thread and block indices only we need to save registers
-    ty = threadIdx().y
-    k = blockIdx().x
-
-    # Load global `derivative_split` into shared memory
-    for ty2 in axes(du, 2)
-        # Transposed load
-        @inbounds shmem_split[ty2, ty] = derivative_split[ty, ty2]
-    end
-
-    # Get variables for computation
-    @inbounds alpha_element = alpha[k]
-    dg_only = isapprox(alpha_element, 0, atol = atol)
-
-    # Compute FV volume fluxes
-    u_node = get_node_vars(u, equations, ty, k)
-    if ty + 1 <= tile_width
-        flux_fv_node = volume_flux_fv(u_node,
-                                      get_node_vars(u, equations, ty + 1, k),
-                                      1, equations)
-    end
-
-    # Initialize the values
-    for tx in axes(du, 1)
-        @inbounds begin
-            # Initialize `du` with zeros
-            shmem_value[tx, ty] = zero(eltype(du))
-            # Initialize `fstar` side columns with zeros 
-            shmem_fstar1[tx, 1] = zero(eltype(du))
-            shmem_fstar1[tx, tile_width + 1] = zero(eltype(du))
-        end
-
-        if ty + 1 <= tile_width
-            # Set with FV volume fluxes
-            @inbounds shmem_fstar1[tx, ty + 1] = flux_fv_node[tx] * (1 - dg_only)
-        end
-    end
-
-    sync_threads()
-
-    # Contribute FV to the volume integrals
-    for tx in axes(du, 1)
-        @inbounds shmem_value[tx, ty] += alpha_element * inverse_weights[ty] *
-                                         (shmem_fstar1[tx, ty + 1] - shmem_fstar1[tx, ty]) * (1 - dg_only)
-    end
-
-    # Compute DG volume fluxes
-    for thread in 1:tile_width
-        volume_flux_node = volume_flux_dg(u_node,
-                                          get_node_vars(u, equations, thread, k),
-                                          1, equations)
-
-        # Contribute DG to the volume integrals
-        for tx in axes(du, 1)
-            @inbounds shmem_value[tx, ty] += shmem_split[thread, ty] *
-                                             (1 - isequal(ty, thread)) * # set diagonal elements to zeros
-                                             volume_flux_node[tx] * dg_only +
-                                             (1 - alpha_element) * shmem_split[thread, ty] *
-                                             (1 - isequal(ty, thread)) * # set diagonal elements to zeros
-                                             volume_flux_node[tx] * (1 - dg_only)
-        end
-    end
-
-    # Finalize the values
-    for tx in axes(du, 1)
-        @inbounds du[tx, ty, k] = shmem_value[tx, ty]
-    end
-
-    return nothing
-end
-
 # Kernel for nonconservative DG-FV volume integrals
 function volume_flux_integral_dgfv_fused_kernel!(du, u, alpha, atol, derivative_split, inverse_weights,
                                                  equations::AbstractEquations{1},
@@ -437,7 +351,7 @@ function volume_flux_integral_dgfv_fused_kernel!(du, u, alpha, atol, derivative_
                                   derivative_split[j, ii] * noncons_flux_node) * (1 - dg_only)
         end
 
-        # FV part: fluxes at the subcell interfaces j + 1 (right) and j (left), zero at element edges
+        # FV part
         fstar1_L_node = zero(u_node)
         fstar1_R_node = zero(u_node)
         if j < size(du, 2)
@@ -464,109 +378,161 @@ function volume_flux_integral_dgfv_fused_kernel!(du, u, alpha, atol, derivative_
     return nothing
 end
 
-# Kernel for nonconservative DG-FV volume integrals using shared memory
-function volume_flux_integral_dgfv_kernel!(du, u, alpha, atol, derivative_split, inverse_weights,
-                                           equations::AbstractEquations{1},
-                                           volume_flux_dg::Any, noncons_flux_dg::Any,
-                                           volume_flux_fv::Any, noncons_flux_fv::Any)
-    # Set tile width
-    tile_width = size(du, 2)
-    offset = 0 # offset bytes for shared memory
+# Kernel for DG-FV volume integrals using shared memory.
+# Shape: one thread per node, multiple elements per block.
+function volume_integral_shock_capturing_kernel!(du, u, alpha, atol, derivative_split, inverse_weights,
+                                                 equations::AbstractEquations{1},
+                                                 volume_flux_dg::Any, volume_flux_fv::Any,
+                                                 ::Val{N}, ::Val{E}) where {N, E}
+    # N: nodes per element per direction, E: elements per block.
+    RealT = eltype(du)
 
-    # Allocate dynamic shared memory
-    shmem_split = CuDynamicSharedArray(eltype(du), (tile_width, tile_width))
-    offset += sizeof(eltype(du)) * tile_width^2
-    shmem_fstar1 = CuDynamicSharedArray(eltype(du), (size(du, 1), tile_width + 1, 2), offset)
-    offset += sizeof(eltype(du)) * size(du, 1) * (tile_width + 1) * 2
-    shmem_value = CuDynamicSharedArray(eltype(du), (size(du, 1), tile_width), offset)
+    # The last receive slot is for the FV flux from the left neighbour.
+    shmem_u = CuStaticSharedArray(RealT, (N * E, nvariables(equations)))               # [node, var]
+    shmem_recv = CuStaticSharedArray(RealT, (N * E, N ÷ 2 + 1, nvariables(equations))) # [node, receive slot, var]
 
-    # Get thread and block indices only we need to save registers
-    ty = threadIdx().y
-    k = blockIdx().x
+    i, e = threadIdx().x, threadIdx().y # node, element slot in the block
+    k = (blockIdx().x - 1) * E + e # global element
+    active = k <= size(du, 3) # the last block may be partially filled
+    k = min(k, size(du, 3)) # extra slots repeat the last element
 
-    # Load global `derivative_split` into shared memory
-    for ty2 in axes(du, 2)
-        # Transposed load
-        @inbounds shmem_split[ty2, ty] = derivative_split[ty, ty2]
-    end
+    # Number of node l in the block (in 1D, a line is an element slot).
+    @inline node_x(l, line) = l + (line - 1) * N
+    n = node_x(i, e) # own node
 
-    # Get variables for computation
-    @inbounds alpha_element = alpha[k]
+    # Blending factor, pure DG if it is close to zero.
+    alpha_element = @inbounds alpha[k]
     dg_only = isapprox(alpha_element, 0, atol = atol)
 
-    # Compute FV volume fluxes
-    u_node = get_node_vars(u, equations, ty, k)
-    if ty + 1 <= tile_width
-        f1_node = volume_flux_fv(u_node,
-                                 get_node_vars(u, equations, ty + 1, k),
-                                 1, equations)
-        f1_L_node = noncons_flux_fv(u_node,
-                                    get_node_vars(u, equations, ty + 1, k),
-                                    1, equations)
-        f1_R_node = noncons_flux_fv(get_node_vars(u, equations, ty + 1, k),
-                                    u_node,
-                                    1, equations)
+    # Extra slots run every phase and only skip the final store.
+    u_node = get_node_vars_inbounds(u, equations, i, k)
+    for v in Base.OneTo(nvariables(equations))
+        @inbounds shmem_u[n, v] = u_node[v]
     end
-
-    # Initialize the values
-    for tx in axes(du, 1)
-        @inbounds begin
-            # Initialize `du` with zeros
-            shmem_value[tx, ty] = zero(eltype(du))
-
-            # TODO: Remove shared memory for `fstar` and use local memory
-
-            # Initialize `fstar` side columns with zeros (1: left)
-            shmem_fstar1[tx, 1, 1] = zero(eltype(du))
-            shmem_fstar1[tx, tile_width + 1, 1] = zero(eltype(du))
-
-            # Initialize `fstar` side columns with zeros (2: right)
-            shmem_fstar1[tx, 1, 2] = zero(eltype(du))
-            shmem_fstar1[tx, tile_width + 1, 2] = zero(eltype(du))
-        end
-
-        if ty + 1 <= tile_width
-            # Set with FV volume fluxes
-            @inbounds begin
-                shmem_fstar1[tx, ty + 1, 1] = (f1_node[tx] + 0.5f0 * f1_L_node[tx]) * (1 - dg_only)
-                shmem_fstar1[tx, ty + 1, 2] = (f1_node[tx] + 0.5f0 * f1_R_node[tx]) * (1 - dg_only)
-            end
-        end
-    end
-
     sync_threads()
 
-    # Contribute FV to the volume integrals
-    for tx in axes(du, 1)
-        @inbounds shmem_value[tx, ty] += alpha_element * inverse_weights[ty] *
-                                         (shmem_fstar1[tx, ty + 1, 1] - shmem_fstar1[tx, ty, 2]) * (1 - dg_only)
+    # Access to the shared buffers.
+    @inline u_at(n_l) = SVector(ntuple(@inline(v -> @inbounds(shmem_u[n_l, v])),
+                                       Val(nvariables(equations))))
+    @inline function send_at!(n_l, s, flux)
+        for v in Base.OneTo(nvariables(equations))
+            @inbounds shmem_recv[n_l, s, v] = flux[v]
+        end
+    end
+    @inline received(s) = SVector(ntuple(@inline(v -> @inbounds(shmem_recv[n, s, v])),
+                                         Val(nvariables(equations))))
+
+    # DG part: compute each pair once, sum the own pairs and send the fluxes to the other nodes.
+    du_node = volume_flux_pairs_packed!(send_at!, u_at, node_x, derivative_split, u_node, i, e,
+                                        1, equations, volume_flux_dg, Val(N), Val(E), zero(u_node))
+
+    # FV part: compute the flux to the right neighbour and send it there.
+    fstar_L_node = zero(u_node)
+    if !dg_only
+        fstar_L_node = fv_flux_right!(send_at!, u_at, node_x, u_node, i, e, 1, equations,
+                                      volume_flux_fv, Val(N))
+    end
+    sync_threads()
+
+    # DG part: add the received fluxes.
+    du_node = add_received_fluxes_line(du_node, received, derivative_split, i, Val(N))
+
+    # Blend DG and FV.
+    if !dg_only
+        fstar_R_node = received(N ÷ 2 + 1)
+        factor_fv = alpha_element * @inbounds(inverse_weights[i])
+        du_node = muladd.(factor_fv, fstar_L_node - fstar_R_node, (1 - alpha_element) * du_node)
     end
 
-    # Compute DG volume fluxes
-    for thread in 1:tile_width
-        volume_flux_node = volume_flux_dg(u_node,
-                                          get_node_vars(u, equations, thread, k),
-                                          1, equations)
-        noncons_flux_node = noncons_flux_dg(u_node,
-                                            get_node_vars(u, equations, thread, k),
-                                            1, equations)
-
-        # Contribute DG to the volume integrals
-        for tx in axes(du, 1)
-            @inbounds shmem_value[tx, ty] += (volume_flux_node[tx] * shmem_split[thread, ty] *
-                                              (1 - isequal(ty, thread)) + # set diagonal elements to zeros
-                                              0.5f0 *
-                                              shmem_split[thread, ty] * noncons_flux_node[tx]) * dg_only +
-                                             ((1 - alpha_element) * volume_flux_node[tx] * shmem_split[thread, ty] *
-                                              (1 - isequal(ty, thread)) + # set diagonal elements to zeros
-                                              0.5f0 * (1 - alpha_element) *
-                                              shmem_split[thread, ty] * noncons_flux_node[tx]) * (1 - dg_only)
+    if active
+        for v in Base.OneTo(nvariables(equations))
+            @inbounds du[v, i, k] = du_node[v]
         end
     end
 
-    # Finalize the values
-    for tx in axes(du, 1)
-        @inbounds du[tx, ty, k] = shmem_value[tx, ty]
+    return nothing
+end
+
+# Kernel for nonconservative DG-FV volume integrals using shared memory.
+# Shape: one thread per node, multiple elements per block.
+function volume_integral_shock_capturing_kernel!(du, u, alpha, atol, derivative_split, inverse_weights,
+                                                 equations::AbstractEquations{1},
+                                                 volume_flux_dg::Any, noncons_flux_dg::Any,
+                                                 volume_flux_fv::Any, noncons_flux_fv::Any,
+                                                 ::Val{N}, ::Val{E}) where {N, E}
+    # N: nodes per element per direction, E: elements per block.
+    RealT = eltype(du)
+
+    # The last receive slot is for the FV flux from the left neighbour.
+    shmem_u = CuStaticSharedArray(RealT, (N * E, nvariables(equations)))               # [node, var]
+    shmem_recv = CuStaticSharedArray(RealT, (N * E, N ÷ 2 + 1, nvariables(equations))) # [node, receive slot, var]
+
+    i, e = threadIdx().x, threadIdx().y # node, element slot in the block
+    k = (blockIdx().x - 1) * E + e # global element
+    active = k <= size(du, 3) # the last block may be partially filled
+    k = min(k, size(du, 3)) # extra slots repeat the last element
+
+    # Number of node l in the block (in 1D, a line is an element slot).
+    @inline node_x(l, line) = l + (line - 1) * N
+    n = node_x(i, e) # own node
+
+    # Blending factor, pure DG if it is close to zero.
+    alpha_element = @inbounds alpha[k]
+    dg_only = isapprox(alpha_element, 0, atol = atol)
+
+    # Extra slots run every phase and only skip the final store.
+    u_node = get_node_vars_inbounds(u, equations, i, k)
+    for v in Base.OneTo(nvariables(equations))
+        @inbounds shmem_u[n, v] = u_node[v]
+    end
+    sync_threads()
+
+    # Access to the shared buffers.
+    @inline u_at(n_l) = SVector(ntuple(@inline(v -> @inbounds(shmem_u[n_l, v])),
+                                       Val(nvariables(equations))))
+    @inline function send_at!(n_l, s, flux)
+        for v in Base.OneTo(nvariables(equations))
+            @inbounds shmem_recv[n_l, s, v] = flux[v]
+        end
+    end
+    @inline received(s) = SVector(ntuple(@inline(v -> @inbounds(shmem_recv[n, s, v])),
+                                         Val(nvariables(equations))))
+
+    # DG part, symmetric: compute each pair once, sum the own pairs and send the fluxes to the
+    # other nodes.
+    du_node = volume_flux_pairs_packed!(send_at!, u_at, node_x, derivative_split, u_node, i, e,
+                                        1, equations, volume_flux_dg, Val(N), Val(E), zero(u_node))
+
+    # FV part: compute the fluxes to the right neighbour, keep the left-sided one and send the
+    # right-sided one there.
+    fstar_L_node = zero(u_node)
+    if !dg_only
+        fstar_L_node = fv_flux_right!(send_at!, u_at, node_x, u_node, i, e, 1, equations,
+                                      volume_flux_fv, noncons_flux_fv, Val(N))
+    end
+    sync_threads()
+
+    # DG part, symmetric: add the received fluxes.
+    du_node = add_received_fluxes_line(du_node, received, derivative_split, i, Val(N))
+
+    # Loaded only here to save registers in the symmetric part.
+    dsplit_i = SVector(ntuple(@inline(l -> @inbounds(derivative_split[i, l])), Val(N)))
+
+    # DG part, nonconservative: add the fluxes of all nodes, including l = i.
+    @inline noncons_flux_l(l) = noncons_flux_dg(u_node, u_at(node_x(l, e)), 1, equations)
+    du_node = unrolled_muladd(0.5f0 .* dsplit_i, noncons_flux_l, Val(N), du_node)
+
+    # Blend DG and FV.
+    if !dg_only
+        fstar_R_node = received(N ÷ 2 + 1)
+        factor_fv = alpha_element * @inbounds(inverse_weights[i])
+        du_node = muladd.(factor_fv, fstar_L_node - fstar_R_node, (1 - alpha_element) * du_node)
+    end
+
+    if active
+        for v in Base.OneTo(nvariables(equations))
+            @inbounds du[v, i, k] = du_node[v]
+        end
     end
 
     return nothing

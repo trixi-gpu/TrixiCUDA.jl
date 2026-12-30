@@ -41,7 +41,8 @@ function init_device()
     end
 end
 
-Base.@assume_effects :foldable function shmem_elements(nodes, nvars, nslabs, RealT, max_layout)
+Base.@assume_effects :foldable function shmem_elements(nodes, nvars, nslabs, RealT, max_layout,
+                                                       element_step = false)
     bytes = nvars * nodes * nslabs * sizeof(RealT) # shared memory per element
     max_E = min(fld(STATIC_MAX_THREADS_PER_BLOCK, nodes), # threads per block
                 fld(STATIC_MAX_SHARED_MEMORY_PER_BLOCK, bytes), # shared memory per block
@@ -53,6 +54,8 @@ Base.@assume_effects :foldable function shmem_elements(nodes, nvars, nslabs, Rea
     for E in 1:max_E
         lanes = STATIC_WARP_SIZE * cld(nodes * E, STATIC_WARP_SIZE) # lanes per block
         use = nodes * E / lanes
+        # In a step with one thread per element, only E threads work.
+        element_step && (use = min(use, E / (STATIC_WARP_SIZE * cld(E, STATIC_WARP_SIZE))))
         lanes >= STATIC_MIN_THREADS_PER_BLOCK && use >= MIN_LANE_USE && return E
         use > best_use && ((best_E, best_use) = (E, use))
     end
@@ -119,6 +122,35 @@ end
         acc = muladd.(d_il, received(s), acc)
     end
     return acc
+end
+
+# FV flux from node i to its right neighbour in one direction. Returns the left-sided flux and sends
+# the right-sided one to the neighbour, in the last slot N ÷ 2 + 1 (zero for i = N). The index of the
+# neighbour is written as in the pair loop, so that the compiler can reuse calculations.
+@inline function fv_flux_right!(send!, u_at, node, u_i, i, line, orientation, equations,
+                                volume_flux_fv::Any, ::Val{N}) where {N}
+    l = i + 1 > N ? i + 1 - N : i + 1 # right neighbour
+    fstar_L = zero(u_i)
+    if i < N
+        fstar_L = volume_flux_fv(u_i, u_at(node(l, line)), orientation, equations)
+    end
+    send!(node(l, line), N ÷ 2 + 1, fstar_L) # the same flux on both sides
+    return fstar_L
+end
+
+# Same with nonconservative terms, where the two sides differ.
+@inline function fv_flux_right!(send!, u_at, node, u_i, i, line, orientation, equations,
+                                volume_flux_fv::Any, noncons_flux_fv::Any, ::Val{N}) where {N}
+    l = i + 1 > N ? i + 1 - N : i + 1 # right neighbour
+    fstar_L, fstar_R = zero(u_i), zero(u_i)
+    if i < N
+        u_rr = u_at(node(l, line))
+        flux_fv = volume_flux_fv(u_i, u_rr, orientation, equations)
+        fstar_L = muladd.(0.5f0, noncons_flux_fv(u_i, u_rr, orientation, equations), flux_fv)
+        fstar_R = muladd.(0.5f0, noncons_flux_fv(u_rr, u_i, orientation, equations), flux_fv)
+    end
+    send!(node(l, line), N ÷ 2 + 1, fstar_R)
+    return fstar_L
 end
 
 # TODO: This is going to be deprecated once all the kernels are updated to use 
